@@ -1,2 +1,109 @@
 # Aftertouch
-A high-performance C# framework for real-time character interactions, motion, geometry and rendering in Dalamud plugins.
+
+A high-performance C# library for real-time character interactions in [Dalamud](https://github.com/goatcorp/Dalamud) plugins. It was made for [Slappy & Grabby](https://github.com/CandyAppleUwU/SlappyGrabby) and grew out of its code.
+
+It covers three things: reusing memory, spreading work over frames, and drawing into the game's scene. Inverse kinematics, skeletons and contact are not part of it.
+
+> Early days: the API can still change between commits.
+
+## What's in it
+
+**`Aftertouch.dll`** needs nothing but .NET.
+
+| Type | For |
+|---|---|
+| `Memory.FrameRing<T>` | Arrays used in turn, so last frame's can be read while this frame's is written |
+| `Memory.ScratchBuffer<T>` | Working storage that grows when needed and is otherwise reused |
+| `Memory.Spares<T>` | Emptied sets, lists and dictionaries, kept to use again |
+| `Scheduler.Cadence` | A steady rate whatever the frame rate: 60 Hz stays 60 Hz at 80 FPS |
+| `Scheduler.CostPacer` | Expensive work, spaced out by what it has been costing |
+| `Scheduler.LatestJob<T>` | One background job at a time, where only the newest result matters |
+
+**`Aftertouch.Render.dll`** needs Direct3D 11.
+
+| Type | For |
+|---|---|
+| `OverlayRenderer` | Draws a skinned, see-through mesh into the finished scene, hidden by what's in front of it |
+| `SkinnedMesh` | A mesh kept on the graphics card, so each pose only sends its bones |
+| `ScenePasses` | Finds the moment in a frame after the scene and before the game's UI |
+
+Neither references Dalamud or the game. The plugin finds the device, installs the hooks and passes in what's needed, so everything here can be tested without the game.
+
+## Versions
+
+| | |
+|---|---|
+| Dalamud | 15.0.4.3 (API 15) |
+| .NET | 10; the game runs plugins on 10.0.14 |
+| TerraFX.Interop.Windows | 10.0.26100.5, the copy Dalamud brings |
+
+TerraFX has to match Dalamud's, so it is pinned in [Directory.Build.props](Directory.Build.props). It is compiled against but never shipped: a plugin's zip only gains the two Aftertouch files.
+
+## Using it
+
+Add it as a submodule, outside the folder that holds your project file so its sources aren't compiled twice:
+
+```
+git submodule add https://github.com/AdysonLN/Aftertouch.git Aftertouch
+```
+
+```xml
+<ProjectReference Include="..\Aftertouch\src\Aftertouch\Aftertouch.csproj"/>
+<ProjectReference Include="..\Aftertouch\src\Aftertouch.Render\Aftertouch.Render.csproj"/>
+```
+
+Clone with `--recurse-submodules`, or run `git submodule update --init` afterwards.
+
+### Drawing without a hitch
+
+Making a renderer or a mesh is slow. Do it on a worker thread, and draw once it's there:
+
+```csharp
+private readonly LatestJob<OverlayRenderer> making = new();
+private OverlayRenderer? renderer;
+
+// each frame, until it's there
+if(renderer == null && !making.TryTake(out renderer))
+    making.TryStart(() => new OverlayRenderer(device));
+```
+
+`TryTake` rethrows what went wrong in the job. Catch it and wait a while before trying again.
+
+In the hook on `OMSetRenderTargets`, before calling the original:
+
+```csharp
+if(passes.Wants(count, targets, depth) && passes.Next(count, targets, depth, sceneDepth, backbuffer)
+    && renderer.Draw(context, backbuffer, sceneDepth, sceneSize, frame))
+    passes.Done();
+```
+
+- `Draw` sets render targets itself, so the hook is called again from inside it. Let those calls straight through.
+- Call `passes.EndFrame()` at `Present`.
+- Call `passes.EndFrame()` and `renderer.ReleaseTargets()` before `ResizeBuffers`.
+- Keep the hooks from running at the same time as each other, or as `Dispose`.
+- On unload, wait for running jobs with `LatestJob.Drain`.
+
+## Building and testing
+
+Needs Windows and the .NET 10 SDK, not the game.
+
+```
+dotnet test
+.\bench\Run.ps1
+```
+
+The renderer's tests run on WARP, Windows' software Direct3D. After changing `SkinnedOverlay.hlsl`, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
+
+## Contributing
+
+`main` only changes through pull requests. Fork the repository, make your change on a branch of your fork, and open a pull request from there.
+
+- Run `dotnet test` before opening it. A fix comes with a test that fails without it.
+- For anything about speed, include `bench\Run.ps1` before and after, with your processor and graphics card.
+- Keep game pointers, Dalamud services and player data out of the library and its tests.
+
+The rules GitHub enforces for this are in [.github/rulesets](.github/rulesets).
+
+## License
+
+[GPL-3.0](LICENSE). Parts come from Slappy & Grabby, by CandyApple and contributors, under the same license.

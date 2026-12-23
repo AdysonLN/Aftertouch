@@ -1,0 +1,67 @@
+// Run Compile.ps1 after editing. The compiled shaders are committed, so building needs no shader compiler.
+cbuffer Frame : register(b0) {
+    row_major float4x4 LocalToClip;   // from round the anchor to the overlay's own tile
+    float4 SceneTexel;                // tile pixel to scene depth texel: offset, scale
+    float4 SceneLimitAndUv;           // last texel of the scene depth; part of the tile in use
+    float4 Style;                     // opacity, is there scene depth, 1 reversed depth / -1 forward, -
+    float4 Bias;                      // a small step toward the camera, in clip z and w
+    float4 Tint;
+}
+cbuffer Bones : register(b1) { float4 Bone[768]; }   // three rows each
+Texture2D<float4> Image : register(t0);
+SamplerState Clamped : register(s0);
+
+struct SkinIn {
+    float3 RestA : POSITION0; uint4 BonesA0 : BLENDINDICES0; uint4 BonesA1 : BLENDINDICES1; float4 WeightsA0 : BLENDWEIGHT0; float4 WeightsA1 : BLENDWEIGHT1;
+    float3 RestB : POSITION1; uint4 BonesB0 : BLENDINDICES2; uint4 BonesB1 : BLENDINDICES3; float4 WeightsB0 : BLENDWEIGHT2; float4 WeightsB1 : BLENDWEIGHT3;
+    float2 CutOpacity : TEXCOORD0;
+};
+struct MeshOut { float4 Pos : SV_Position; float Opacity : TEXCOORD0; };
+
+float3 Posed(float3 rest, uint4 b0, uint4 b1, float4 w0, float4 w1) {
+    float4 at = float4(rest, 1);
+    float3 sum = 0;
+    [unroll] for (int i = 0; i < 4; i++) {
+        uint a = b0[i] * 3, b = b1[i] * 3;
+        sum += float3(dot(Bone[a], at), dot(Bone[a + 1], at), dot(Bone[a + 2], at)) * w0[i];
+        sum += float3(dot(Bone[b], at), dot(Bone[b + 1], at), dot(Bone[b + 2], at)) * w1[i];
+    }
+    return sum;
+}
+
+MeshOut SkinVS(SkinIn v) {
+    MeshOut o;
+    float3 local = Posed(v.RestA, v.BonesA0, v.BonesA1, v.WeightsA0, v.WeightsA1);
+    // only points made where a triangle was cut have a second end
+    [branch] if (v.CutOpacity.x > 0)
+        local = lerp(local, Posed(v.RestB, v.BonesB0, v.BonesB1, v.WeightsB0, v.WeightsB1), v.CutOpacity.x);
+    o.Pos = mul(float4(local, 1), LocalToClip);
+    o.Opacity = v.CutOpacity.y;
+    return o;
+}
+
+float4 MeshPS(MeshOut i) : SV_Target {
+    float visibility = 1;
+    [branch] if (Style.y != 0) {
+        int2 texel = clamp(int2(SceneTexel.xy + i.Pos.xy * SceneTexel.zw), int2(0, 0), int2(SceneLimitAndUv.xy));
+        float scene = Image.Load(int3(texel, 0)).r;
+        // SV_Position.w is clip w itself, not 1/w. Compare in normalized depth, with room for touching the surface.
+        float2 nearer = float2(i.Pos.z, 1) + Bias.xy / i.Pos.w;
+        float tolerance = 0.0000001;
+        if (nearer.y > 0.00001)
+            tolerance = max(tolerance, (nearer.x / nearer.y - i.Pos.z) * Style.z);
+        visibility = smoothstep(-tolerance, tolerance * 0.25, (i.Pos.z - scene) * Style.z);
+        if (visibility <= 0.001) discard;
+    }
+    return float4(Tint.rgb, saturate(i.Opacity) * Style.x * visibility);
+}
+
+struct ScreenOut { float4 Pos : SV_Position; float2 Uv : TEXCOORD0; };
+ScreenOut CompositeVS(uint id : SV_VertexID) {
+    ScreenOut o;
+    o.Uv = float2((id << 1) & 2, id & 2);
+    o.Pos = float4(o.Uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    o.Uv *= SceneLimitAndUv.zw;
+    return o;
+}
+float4 CompositePS(ScreenOut i) : SV_Target { return Image.Sample(Clamped, i.Uv); }

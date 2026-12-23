@@ -1,0 +1,19 @@
+<Project>
+	<!-- Kept in step with Dalamud (15.0.4.3, API 15): it runs plugins on .NET 10.0.14 and brings its own TerraFX, so ours
+	     must be compiled against that same version. When Dalamud moves, look in its Dalamud.deps.json and change these. -->
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<TerraFXVersion>10.0.26100.5</TerraFXVersion>
+	</PropertyGroup>
+	<PropertyGroup>
+		<PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+		<Nullable>enable</Nullable>
+		<LangVersion>latest</LangVersion>
+		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+		<!-- Plugins ship this dll publicly: keep local folder paths and source links out of the dll and pdb. -->
+		<Deterministic>true</Deterministic>
+		<PathMap>$(MSBuildThisFileDirectory)=/Aftertouch/</PathMap>
+		<EnableSourceLink>false</EnableSourceLink>
+		<EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+	</PropertyGroup>
+</Project>

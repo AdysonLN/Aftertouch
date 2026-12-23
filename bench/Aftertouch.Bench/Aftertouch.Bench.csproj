@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- What the overlay costs the thread that draws it. Run it through Run.ps1.
+	     With -p:Slappy=<path to SlappyGrabby\source>, Slappy's own renderer is compiled in and measured the same way. -->
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net10.0-windows</TargetFramework>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<IsPackable>false</IsPackable>
+		<InvariantGlobalization>true</InvariantGlobalization>
+	</PropertyGroup>
+	<ItemGroup>
+		<PackageReference Include="TerraFX.Interop.Windows" Version="[$(TerraFXVersion)]"/>
+		<ProjectReference Include="..\..\src\Aftertouch.Render\Aftertouch.Render.csproj"/>
+		<Compile Remove="SlappyStub.cs" Condition="'$(Slappy)' == ''"/>
+	</ItemGroup>
+	<PropertyGroup Condition="'$(Slappy)' != ''">
+		<DefineConstants>$(DefineConstants);SLAPPY</DefineConstants>
+		<TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(Slappy)' != ''">
+		<Compile Include="$(Slappy)\HandPreviewGpu.cs" Link="HandPreviewGpu.cs"/>
+		<EmbeddedResource Include="$(Slappy)\PreviewShaders\*.cso" LogicalName="GrabbySlappy.Preview.%(Filename).cso"/>
+		<!-- (only named by it: nothing of the game is called) -->
+		<Reference Include="FFXIVClientStructs"><HintPath>$(APPDATA)\XIVLauncher\addon\Hooks\dev\FFXIVClientStructs.dll</HintPath></Reference>
+		<Reference Include="InteropGenerator.Runtime"><HintPath>$(APPDATA)\XIVLauncher\addon\Hooks\dev\InteropGenerator.Runtime.dll</HintPath></Reference>
+	</ItemGroup>
+</Project>

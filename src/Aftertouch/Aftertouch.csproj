@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- No Dalamud, game or graphics references here: everything in this assembly must run (and be tested) without the game. -->
+	<PropertyGroup>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<Version>0.1.0</Version>
+	</PropertyGroup>
+</Project>

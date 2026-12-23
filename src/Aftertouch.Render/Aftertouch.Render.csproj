@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- Direct3D 11 only. No Dalamud or game references: the plugin finds the device, hooks and textures and passes them in. -->
+	<PropertyGroup>
+		<TargetFramework>net10.0-windows</TargetFramework>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+		<Version>0.1.0</Version>
+	</PropertyGroup>
+	<ItemGroup>
+		<!-- Compiled against only: in the game it's Dalamud's own copy (28 MB) that is used, so it must not end up in a plugin's zip. -->
+		<PackageReference Include="TerraFX.Interop.Windows" Version="[$(TerraFXVersion)]" ExcludeAssets="runtime" PrivateAssets="all"/>
+		<EmbeddedResource Include="Shaders\*.cso" LogicalName="Aftertouch.Render.%(Filename).cso"/>
+		<InternalsVisibleTo Include="Aftertouch.Tests"/>
+	</ItemGroup>
+</Project>

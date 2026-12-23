@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/Aftertouch.Bench/Aftertouch.Bench.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Aftertouch.Render/Aftertouch.Render.csproj" />
+    <Project Path="src/Aftertouch/Aftertouch.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Aftertouch.Tests/Aftertouch.Tests.csproj" />
+  </Folder>
+</Solution>
