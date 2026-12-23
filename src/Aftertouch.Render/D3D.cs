@@ -41,4 +41,51 @@ internal static unsafe class D3D {
         Check(device->CreateBuffer(&desc, null, &buffer), "create a constant buffer");
         return buffer;
     }
+
+    public static void Write(ID3D11DeviceContext* c, ID3D11Buffer* buffer, void* data, int length) {
+        D3D11_MAPPED_SUBRESOURCE map;
+        Check(c->Map((ID3D11Resource*)buffer, 0, D3D11_MAP.D3D11_MAP_WRITE_DISCARD, 0, &map), "write a buffer");
+        Buffer.MemoryCopy(data, map.pData, length, length);
+        c->Unmap((ID3D11Resource*)buffer, 0);
+    }
+
+    public static ID3D11PixelShader* PixelShader(ID3D11Device* device, string name) {
+        var bytes = Shader(name);
+        ID3D11PixelShader* ps;
+        fixed(byte* code = bytes) Check(device->CreatePixelShader(code, (nuint)bytes.Length, null, &ps), $"create the shader {name}");
+        return ps;
+    }
+
+    public static ID3D11RasterizerState* BothSides(ID3D11Device* device) {
+        var desc = new D3D11_RASTERIZER_DESC { FillMode = D3D11_FILL_MODE.D3D11_FILL_SOLID, CullMode = D3D11_CULL_MODE.D3D11_CULL_NONE, DepthClipEnable = true };
+        ID3D11RasterizerState* state;
+        Check(device->CreateRasterizerState(&desc, &state), "create the raster state");
+        return state;
+    }
+
+    public static ID3D11BlendState* AlphaBlend(ID3D11Device* device) {
+        var desc = new D3D11_BLEND_DESC();
+        desc.RenderTarget[0] = new D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable = true, SrcBlend = D3D11_BLEND.D3D11_BLEND_SRC_ALPHA, DestBlend = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA,
+            BlendOp = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, SrcBlendAlpha = D3D11_BLEND.D3D11_BLEND_ONE,
+            DestBlendAlpha = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA, BlendOpAlpha = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, RenderTargetWriteMask = 15,
+        };
+        ID3D11BlendState* state;
+        Check(device->CreateBlendState(&desc, &state), "create the blend state");
+        return state;
+    }
+
+    public static ID3D11DepthStencilState* DepthState(ID3D11Device* device, bool enabled, D3D11_COMPARISON_FUNC comparison) {
+        var keep = new D3D11_DEPTH_STENCILOP_DESC {
+            StencilFailOp = D3D11_STENCIL_OP.D3D11_STENCIL_OP_KEEP, StencilDepthFailOp = D3D11_STENCIL_OP.D3D11_STENCIL_OP_KEEP,
+            StencilPassOp = D3D11_STENCIL_OP.D3D11_STENCIL_OP_KEEP, StencilFunc = D3D11_COMPARISON_FUNC.D3D11_COMPARISON_ALWAYS,
+        };
+        var desc = new D3D11_DEPTH_STENCIL_DESC {
+            DepthEnable = enabled, DepthWriteMask = enabled ? D3D11_DEPTH_WRITE_MASK.D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK.D3D11_DEPTH_WRITE_MASK_ZERO,
+            DepthFunc = comparison, FrontFace = keep, BackFace = keep,
+        };
+        ID3D11DepthStencilState* state;
+        Check(device->CreateDepthStencilState(&desc, &state), "create a depth state");
+        return state;
+    }
 }

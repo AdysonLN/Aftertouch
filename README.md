@@ -24,6 +24,7 @@ It covers three things: reusing memory, spreading work over frames, and drawing 
 | Type | For |
 |---|---|
 | `OverlayRenderer` | Draws a skinned, see-through mesh into the finished scene, hidden by what's in front of it |
+| `EffectRenderer` | Draws smoke, small flames, sparks and poured liquid into the finished scene, in one draw |
 | `SkinnedMesh` | A mesh kept on the graphics card, so each pose only sends its bones |
 | `ScenePasses` | Finds the moment in a frame after the scene and before the game's UI |
 
@@ -83,6 +84,29 @@ if(passes.Wants(count, targets, depth) && passes.Next(count, targets, depth, sce
 - Keep the hooks from running at the same time as each other, or as `Dispose`.
 - On unload, wait for running jobs with `LatestJob.Drain`.
 
+### Highlights that stay on a hand
+
+`OverlayFrame.AtOnce` shows each pose at once instead of easing into it. Use it for a mesh round something that moves by itself.
+
+`SkinnedMesh.EndFade` makes the mesh a band that fades out toward both ends, such as a highlight round an elbow. Each vertex's `Opacity` is then how far along the band it is, from -1 to 1.
+
+### Smoke, flames and liquid
+
+`EffectRenderer` works like `OverlayRenderer`: make it on a worker, draw at the same moment, call `ReleaseTargets()` before `ResizeBuffers`. Both can draw in one frame. Call `passes.Done()` after the last one.
+
+```csharp
+effects.Draw(context, backbuffer, sceneDepth, sceneSize, new EffectFrame {
+    Sprites = sprites.AsSpan(0, count),   // the furthest first
+    Anchor = anchor, ViewProjection = viewProjection, Time = seconds,
+});
+```
+
+- Making and moving the sprites is up to the plugin: the renderer only draws where they are now.
+- What costs is how much of the screen they cover, not how many there are. `Capacity` doesn't limit that: make smoke smaller, or leave some out, as it gets close to the camera.
+- Smoke, pours and drops need a copy of the screen, made once for all of them. A frame with only flames, glow and sparks goes without.
+- Bring your own smoke pictures: sixteen of them, four by four, one byte for each pixel, with the smaller sizes after it.
+- Take `ViewProjection` from the same frame as the sprites' places, or they trail behind when the camera or the character moves.
+
 ## Building and testing
 
 Needs Windows and the .NET 10 SDK, not the game.
@@ -92,7 +116,7 @@ dotnet test
 .\bench\Run.ps1
 ```
 
-The renderer's tests run on WARP, Windows' software Direct3D. After changing `SkinnedOverlay.hlsl`, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
+The renderer's tests run on WARP, Windows' software Direct3D. After changing `SkinnedOverlay.hlsl` or `Effects.hlsl`, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
 
 ## Contributing
 
