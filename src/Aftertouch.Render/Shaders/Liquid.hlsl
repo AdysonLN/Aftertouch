@@ -116,7 +116,8 @@ struct Sprite { float3 At : POSITION0; float Size : TEXCOORD0; float4 Look : TEX
 //   a piece of stream: Look = thick, lower.x, lower.y, tint;  Tone = lower.z, age (whole ms) + how much longer the lower's fallen (fraction), kind, born
 struct Out { float4 Pos : SV_Position; float2 Uv : TEXCOORD0; float Far : TEXCOORD1; nointerpolation float Kind : TEXCOORD2; nointerpolation float3 Tint : TEXCOORD3;
              float4 Bit : TEXCOORD4; nointerpolation float4 Ways : TEXCOORD5; };   // (Bit: age, born, thick m, thick px. Ways: a radius to the side and one along, in the picture)
-float3 Tint(float packed) { uint c = (uint)(packed + .5); return float3(c >> 16 & 255, c >> 8 & 255, c & 255) / 255; }
+// (rounded, not a half added: past 2^23 that half isn't there to add, and it went up to the next colour)
+float3 Tint(float packed) { uint c = (uint)round(packed); return float3(c >> 16 & 255, c >> 8 & 255, c & 255) / 255; }
 float2 Onto(float4 p) { return p.xy / max(p.w, .01) * float2(.5, -.5) + .5; }
 
 Out LiquidVS(Sprite p, uint id : SV_VertexID) {
