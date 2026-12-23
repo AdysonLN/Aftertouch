@@ -73,10 +73,12 @@ float3 MoodLook(float2 uv, float aspect, float drunk, float high, float focus, f
     float split = high * .0028 * edge + drunk * .0010 * edge;                                           // (colours come apart toward the sides)
     float2 out2 = c / max(length(c), .001) / float2(aspect, 1) * split;
     float3 one = Picture(at + off, soft), two = Picture(at - off, soft + .3 * drunk);
-    float3 colour = lerp(one, two, .5 - .12 * (1 - drunk));
+    float both = .5 - .12 * (1 - drunk);
+    float3 colour = lerp(one, two, both);
+    // (of both pictures alike: red from the one and blue from the other had them come apart orange and blue, from a ring round the middle on)
     if (split > .0002) {
-        colour.r = lerp(colour.r, Picture(at + off + out2, soft).r, .8);
-        colour.b = lerp(colour.b, Picture(at - off - out2, soft).b, .8);
+        colour.r = lerp(colour.r, lerp(Picture(at + off + out2, soft).r, Picture(at - off + out2, soft + .3 * drunk).r, both), .8);
+        colour.b = lerp(colour.b, lerp(Picture(at + off - out2, soft).b, Picture(at - off - out2, soft + .3 * drunk).b, both), .8);
     }
     // lights bloom, warm
     float3 glow = Picture(at, 4.5);

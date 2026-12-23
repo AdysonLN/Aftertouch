@@ -119,6 +119,31 @@ public sealed unsafe class ScreenRendererTests {
         Assert.True(little < half && half < all, $"{little} {half} {all}");
     }
 
+    // Red was once taken from the one of the two pictures and blue from the other, from a certain way out: a ring round the middle.
+    [Theory]
+    [InlineData(0.5f)]
+    [InlineData(0.95f)]
+    public void No_ring_is_seen_round_the_middle(float drunk) {
+        using var world = Make();
+        using var renderer = new ScreenRenderer(world.Device, 1);
+        world.GameBefore(world.DepthAt(12f));
+        var waves = new uint[Width * Height];
+        for(var i = 0; i < waves.Length; i++) {
+            var grey = (uint)(110 + 70 * MathF.Sin(i % Width * MathF.Tau / 60f));
+            waves[i] = 0xFF000000u | grey << 16 | grey << 8 | grey;
+        }
+        fixed(uint* data = waves) world.Context->UpdateSubresource((ID3D11Resource*)world.Backbuffer, 0, null, data, Width * 4, 0);
+        Assert.True(Draw(world, renderer, Mood(world, drunk, 0f)));
+        var pixels = world.Pixels();
+        var worst = 0;
+        for(var y = 0; y < Height; y++)
+            for(var x = 1; x < Width; x++) {
+                int here = (y * Width + x) * 4, before = here - 4;
+                worst = Math.Max(worst, Math.Abs(pixels[here + 2] - pixels[here] - (pixels[before + 2] - pixels[before])));
+            }
+        Assert.True(worst <= 8, $"red and blue come apart by {worst} from one pixel to the next");
+    }
+
     [Fact]
     public void Nothing_wrong_with_them_draws_nothing() {
         using var world = Make();
