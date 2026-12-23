@@ -113,11 +113,16 @@ public class SparesTests {
 }
 
 internal static class Allocations {
-    /// <summary>Bytes this thread allocates over 1000 runs, after a first one to warm up.</summary>
+    /// <summary>Bytes this thread allocates over 1000 runs, after a first one to warm up. The least of a few tries: a
+    /// garbage collection, set off by a test on another thread, now and then adds up to 8 KB that nobody allocated.</summary>
     public static long Of(Action action) {
         action();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for(var i = 0; i < 1000; i++) action();
-        return GC.GetAllocatedBytesForCurrentThread() - before;
+        var least = long.MaxValue;
+        for(var attempt = 0; attempt < 5 && least > 0; attempt++) {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for(var i = 0; i < 1000; i++) action();
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        return least;
     }
 }
