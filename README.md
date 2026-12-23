@@ -25,6 +25,7 @@ It covers three things: reusing memory, spreading work over frames, and drawing 
 |---|---|
 | `OverlayRenderer` | Draws a skinned, see-through mesh into the finished scene, hidden by what's in front of it |
 | `EffectRenderer` | Draws smoke, small flames, sparks and poured liquid into the finished scene, in one draw |
+| `ScreenRenderer` | Draws see-through liquid that bends what's behind it, and a drunk or dizzy look over the whole screen |
 | `SkinnedMesh` | A mesh kept on the graphics card, so each pose only sends its bones |
 | `ScenePasses` | Finds the moment in a frame after the scene and before the game's UI |
 
@@ -107,6 +108,28 @@ effects.Draw(context, backbuffer, sceneDepth, sceneSize, new EffectFrame {
 - Bring your own smoke pictures: sixteen of them, four by four, one byte for each pixel, with the smaller sizes after it.
 - Take `ViewProjection` from the same frame as the sprites' places, or they trail behind when the camera or the character moves.
 
+### See-through liquid, and a drunk screen
+
+`ScreenRenderer` draws what's made of the finished scene itself. It works like the other two, and has two `Draw` methods:
+
+```csharp
+screen.Draw(context, backbuffer, sceneDepth, sceneSize, new LiquidFrame {
+    Pieces = pieces.AsSpan(0, count),
+    Anchor = anchor, ViewProjection = viewProjection, Time = seconds,
+});
+screen.Draw(context, backbuffer, sceneDepth, sceneSize, new MoodFrame {
+    Drunk = 0.6f, High = 0f, Time = secondsSinceItBegan,
+    Focus = metresToWhatIsLookedAt, Near = whereThatIs, ViewProjection = viewProjection,
+});
+```
+
+- Make the pieces with `LiquidPiece.Stream`, `Drop` and `Landing`. A stream is a chain of lengths, each from one bit of it to the next. Its ripples go by when each bit left the lip, so they fall with it.
+- Draw the mood last: everything drawn before it sways with it.
+- The mouse has to go where the picture went. Send its place on the screen through `MoodFrame.Source` before looking for what's under it.
+- `MoodFrame.Calm` leaves out the moving about, for those it makes sick. Give players that choice.
+- Each draw copies the screen once. The mood does so twice while there are trails.
+- `EffectRenderer`'s pours are simpler and cheaper. They're enough further off.
+
 ## Building and testing
 
 Needs Windows and the .NET 10 SDK, not the game.
@@ -116,7 +139,7 @@ dotnet test
 .\bench\Run.ps1
 ```
 
-The renderer's tests run on WARP, Windows' software Direct3D. After changing `SkinnedOverlay.hlsl` or `Effects.hlsl`, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
+The renderer's tests run on WARP, Windows' software Direct3D. After changing a `.hlsl` file, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
 
 ## Contributing
 

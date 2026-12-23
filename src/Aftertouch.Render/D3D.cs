@@ -56,6 +56,86 @@ internal static unsafe class D3D {
         return ps;
     }
 
+    public static ID3D11VertexShader* VertexShader(ID3D11Device* device, string name, out byte[] bytes) {
+        bytes = Shader(name);
+        ID3D11VertexShader* vs;
+        fixed(byte* code = bytes) Check(device->CreateVertexShader(code, (nuint)bytes.Length, null, &vs), $"create the shader {name}");
+        return vs;
+    }
+
+    /// <summary>One sprite an instance: a place, a size and two times four more numbers.</summary>
+    public static ID3D11InputLayout* SpriteLayout(ID3D11Device* device, byte[] vertexShader) {
+        fixed(byte* bytes = vertexShader, position = "POSITION\0"u8, other = "TEXCOORD\0"u8) {
+            const D3D11_INPUT_CLASSIFICATION each = D3D11_INPUT_CLASSIFICATION.D3D11_INPUT_PER_INSTANCE_DATA;
+            var elements = stackalloc D3D11_INPUT_ELEMENT_DESC[] {
+                new() { SemanticName = (sbyte*)position, Format = DXGI_FORMAT.DXGI_FORMAT_R32G32B32_FLOAT, InputSlotClass = each, InstanceDataStepRate = 1 },
+                new() { SemanticName = (sbyte*)other, Format = DXGI_FORMAT.DXGI_FORMAT_R32_FLOAT, AlignedByteOffset = 12, InputSlotClass = each, InstanceDataStepRate = 1 },
+                new() { SemanticName = (sbyte*)other, SemanticIndex = 1, Format = DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT, AlignedByteOffset = 16, InputSlotClass = each, InstanceDataStepRate = 1 },
+                new() { SemanticName = (sbyte*)other, SemanticIndex = 2, Format = DXGI_FORMAT.DXGI_FORMAT_R32G32B32A32_FLOAT, AlignedByteOffset = 32, InputSlotClass = each, InstanceDataStepRate = 1 },
+            };
+            ID3D11InputLayout* input;
+            Check(device->CreateInputLayout(elements, 4, bytes, (nuint)vertexShader.Length, &input), "create the sprites' layout");
+            return input;
+        }
+    }
+
+    /// <summary>Room for so many of them, written anew each frame.</summary>
+    public static ID3D11Buffer* Instances(ID3D11Device* device, int capacity, int size) {
+        var desc = new D3D11_BUFFER_DESC {
+            ByteWidth = checked((uint)(capacity * size)), Usage = D3D11_USAGE.D3D11_USAGE_DYNAMIC,
+            BindFlags = (uint)D3D11_BIND_FLAG.D3D11_BIND_VERTEX_BUFFER, CPUAccessFlags = (uint)D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_WRITE,
+        };
+        ID3D11Buffer* buffer;
+        Check(device->CreateBuffer(&desc, null, &buffer), "create the sprites' buffer");
+        return buffer;
+    }
+
+    public static ID3D11SamplerState* LinearSampler(ID3D11Device* device) {
+        var desc = new D3D11_SAMPLER_DESC {
+            Filter = D3D11_FILTER.D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU = D3D11_TEXTURE_ADDRESS_MODE.D3D11_TEXTURE_ADDRESS_CLAMP,
+            AddressV = D3D11_TEXTURE_ADDRESS_MODE.D3D11_TEXTURE_ADDRESS_CLAMP, AddressW = D3D11_TEXTURE_ADDRESS_MODE.D3D11_TEXTURE_ADDRESS_CLAMP,
+            ComparisonFunc = D3D11_COMPARISON_FUNC.D3D11_COMPARISON_NEVER, MaxLOD = float.MaxValue,
+        };
+        ID3D11SamplerState* state;
+        Check(device->CreateSamplerState(&desc, &state), "create the sampler");
+        return state;
+    }
+
+    /// <summary>A texture to copy the screen, or some of it, into - with <paramref name="mips"/>, every smaller size of it too, made by
+    /// GenerateMips. False: not with this format.</summary>
+    public static bool TryPicture(ID3D11Device* device, uint width, uint height, DXGI_FORMAT format, bool mips, out ID3D11Texture2D* texture, out ID3D11ShaderResourceView* view) {
+        texture = null;
+        view = null;
+        var desc = new D3D11_TEXTURE2D_DESC {
+            Width = width, Height = height, MipLevels = mips ? 0u : 1u, ArraySize = 1, Format = format, SampleDesc = new DXGI_SAMPLE_DESC(1, 0),
+            Usage = D3D11_USAGE.D3D11_USAGE_DEFAULT, BindFlags = (uint)(D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE | (mips ? D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET : 0)),
+            MiscFlags = mips ? (uint)D3D11_RESOURCE_MISC_FLAG.D3D11_RESOURCE_MISC_GENERATE_MIPS : 0u,
+        };
+        ID3D11Texture2D* made = null;
+        if(device->CreateTexture2D(&desc, null, &made).FAILED) return false;
+        ID3D11ShaderResourceView* seen = null;
+        if(device->CreateShaderResourceView((ID3D11Resource*)made, null, &seen).FAILED) {
+            Release(ref made);
+            return false;
+        }
+        texture = made;
+        view = seen;
+        return true;
+    }
+
+    /// <summary>A small screen and depth, and a context that only records: to run a renderer once, unseen.</summary>
+    public static void RehearsalStage(ID3D11Device* device, ID3D11DeviceContext** context, ID3D11Texture2D** screen, ID3D11Texture2D** depth) {
+        Check(device->CreateDeferredContext(0, context), "create a context to rehearse on");
+        var desc = new D3D11_TEXTURE2D_DESC {
+            Width = 16, Height = 16, MipLevels = 1, ArraySize = 1, Format = DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc = new DXGI_SAMPLE_DESC(1, 0), BindFlags = (uint)D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET,
+        };
+        Check(device->CreateTexture2D(&desc, null, screen), "create a screen to rehearse on");
+        desc.Format = DXGI_FORMAT.DXGI_FORMAT_R24G8_TYPELESS;
+        desc.BindFlags = (uint)(D3D11_BIND_FLAG.D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE);
+        Check(device->CreateTexture2D(&desc, null, depth), "create a depth to rehearse with");
+    }
+
     public static ID3D11RasterizerState* BothSides(ID3D11Device* device) {
         var desc = new D3D11_RASTERIZER_DESC { FillMode = D3D11_FILL_MODE.D3D11_FILL_SOLID, CullMode = D3D11_CULL_MODE.D3D11_CULL_NONE, DepthClipEnable = true };
         ID3D11RasterizerState* state;
@@ -69,6 +149,19 @@ internal static unsafe class D3D {
             BlendEnable = true, SrcBlend = D3D11_BLEND.D3D11_BLEND_SRC_ALPHA, DestBlend = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA,
             BlendOp = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, SrcBlendAlpha = D3D11_BLEND.D3D11_BLEND_ONE,
             DestBlendAlpha = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA, BlendOpAlpha = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, RenderTargetWriteMask = 15,
+        };
+        ID3D11BlendState* state;
+        Check(device->CreateBlendState(&desc, &state), "create the blend state");
+        return state;
+    }
+
+    /// <summary>What's drawn instead of what was there. The screen's alpha stays.</summary>
+    public static ID3D11BlendState* Replace(ID3D11Device* device) {
+        var desc = new D3D11_BLEND_DESC();
+        desc.RenderTarget[0] = new D3D11_RENDER_TARGET_BLEND_DESC {
+            SrcBlend = D3D11_BLEND.D3D11_BLEND_ONE, DestBlend = D3D11_BLEND.D3D11_BLEND_ZERO, BlendOp = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD,
+            SrcBlendAlpha = D3D11_BLEND.D3D11_BLEND_ONE, DestBlendAlpha = D3D11_BLEND.D3D11_BLEND_ZERO, BlendOpAlpha = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD,
+            RenderTargetWriteMask = 7,
         };
         ID3D11BlendState* state;
         Check(device->CreateBlendState(&desc, &state), "create the blend state");
