@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Aftertouch.Scheduler;
 
@@ -165,5 +166,40 @@ public class LatestJobTests {
         Assert.True(job.Drain(Long));   // (what it threw is dropped with it)
         Assert.True(Volatile.Read(ref ended));
         Assert.False(job.Busy);
+    }
+
+    [Fact]
+    public void Drops_an_error_from_before_Invalidate() {
+        var job = new LatestJob<int>();
+        job.TryStart(() => throw new InvalidOperationException("no longer wanted"));
+        job.Invalidate();
+        Assert.True(SpinWait.SpinUntil(() => { Assert.False(job.TryTake(out _)); return !job.Busy; }, Long));
+        Assert.True(job.TryStart(() => 2));
+        Assert.True(TakeWithin(job, out var result));
+        Assert.Equal(2, result);
+    }
+
+    [Fact]
+    public void Discards_only_what_nobody_gets() {
+        var discarded = new List<int>();
+        var job = new LatestJob<int>(discarded.Add);
+        job.TryStart(() => 1);
+        Assert.True(TakeWithin(job, out _));
+        Assert.True(job.Drain(Long));
+        Assert.Empty(discarded);
+
+        job.TryStart(() => 2);
+        job.Invalidate();
+        Assert.True(SpinWait.SpinUntil(() => { Assert.False(job.TryTake(out _)); return !job.Busy; }, Long));
+        Assert.Equal([2], discarded);
+
+        job.TryStart(() => 3);
+        Assert.True(job.Drain(Long));
+        Assert.True(job.Drain(Long));
+        Assert.Equal([2, 3], discarded);
+
+        job.TryStart(() => throw new InvalidOperationException());
+        Assert.True(job.Drain(Long));   // (nothing was made)
+        Assert.Equal([2, 3], discarded);
     }
 }
