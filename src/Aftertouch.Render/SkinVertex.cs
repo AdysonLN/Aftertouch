@@ -27,6 +27,6 @@ public unsafe struct SkinVertex {
     public fixed float WeightsB[MaxWeights];
     /// <summary>How far from A to B, 0 to 1.</summary>
     public float Cut;
-    /// <summary>0 to 1, times the overlay's own opacity.</summary>
+    /// <summary>0 to 1, times the overlay's own opacity. In a band (<see cref="SkinnedMesh.EndFade"/>): how far along it, -1 to 1.</summary>
     public float Opacity;
 }

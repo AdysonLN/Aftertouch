@@ -3,7 +3,7 @@ cbuffer Frame : register(b0) {
     row_major float4x4 LocalToClip;   // from round the anchor to the overlay's own tile
     float4 SceneTexel;                // tile pixel to scene depth texel: offset, scale
     float4 SceneLimitAndUv;           // last texel of the scene depth; part of the tile in use
-    float4 Style;                     // opacity, is there scene depth, 1 reversed depth / -1 forward, -
+    float4 Style;                     // opacity, is there scene depth, 1 reversed depth / -1 forward, how steeply a band's ends fade (0: not a band)
     float4 Bias;                      // a small step toward the camera, in clip z and w
     float4 Tint;
 }
@@ -53,7 +53,9 @@ float4 MeshPS(MeshOut i) : SV_Target {
         visibility = smoothstep(-tolerance, tolerance * 0.25, (i.Pos.z - scene) * Style.z);
         if (visibility <= 0.001) discard;
     }
-    return float4(Tint.rgb, saturate(i.Opacity) * Style.x * visibility);
+    // (a band's: how far along it)
+    float opacity = Style.w > 0 ? smoothstep(0, 1, (1 - abs(i.Opacity)) * Style.w) : saturate(i.Opacity);
+    return float4(Tint.rgb, opacity * Style.x * visibility);
 }
 
 struct ScreenOut { float4 Pos : SV_Position; float2 Uv : TEXCOORD0; };

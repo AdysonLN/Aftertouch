@@ -16,6 +16,9 @@ public readonly record struct OverlayFrame {
     /// a new array for a new pose, and never change one that was given: the same array means the same pose, which costs
     /// next to nothing.</summary>
     public required Matrix4x4[] Bones { get; init; }
+    /// <summary>Show each pose at once instead of easing into it: for a mesh that has to stay on something that moves by
+    /// itself, such as a highlight round a real hand.</summary>
+    public bool AtOnce { get; init; }
     /// <summary>Change it when the next pose shouldn't be eased into from the last one (another actor, a redraw).</summary>
     public int Generation { get; init; }
     /// <summary>Where the mesh is in the world. This one isn't eased.</summary>
@@ -41,8 +44,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
     private const int TileSize = 384;
     private PoseBlend blend = new();
     private ID3D11Device* device;
-    private ID3D11DeviceContext1* immediate1;
-    private ID3D11DeviceContext* immediateSeen;
+    private GameViews game;
     private ID3D11VertexShader* skinVs, compositeVs;
     private ID3D11PixelShader* meshPs, compositePs;
     private ID3D11InputLayout* layout;
@@ -54,10 +56,6 @@ public sealed unsafe class OverlayRenderer : IDisposable {
     private ID3D11RasterizerState* raster;
     private ID3D11BlendState* alpha;
     private ID3D11SamplerState* sampler;
-    // (each view keeps its texture alive, so the address can't come to mean another one - until ReleaseTargets)
-    private ID3D11Texture2D* backbufferSeen, sceneDepthSeen;
-    private ID3D11RenderTargetView* backbufferView;
-    private ID3D11ShaderResourceView* sceneDepthView;
     private bool bonesSent;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -71,6 +69,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         if(device == null) throw new ArgumentNullException(nameof(device));
         device->AddRef();
         this.device = device;
+        game = new GameViews(device);
         try {
             MakeShaders();
             MakeStates();
@@ -102,7 +101,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         backbuffer->GetDesc(&back);
         if(back.Width == 0 || back.Height == 0 || back.SampleDesc.Count != 1) return false;
 
-        if(blend.Advance(frame.Mesh, frame.Mesh.Bounds, frame.Bones, frame.Generation, frame.Time)) bonesSent = false;
+        if(blend.Advance(frame.Mesh, frame.Mesh.Bounds, frame.Bones, frame.Generation, frame.Time, frame.AtOnce)) bonesSent = false;
         var screen = new Vector2(back.Width, back.Height);
         var localToClip = Matrix4x4.CreateTranslation(frame.Anchor) * frame.ViewProjection;
         if(!OverlayCrop.TryMake(localToClip, blend.Min, blend.Max, screen, out var crop)) return false;
@@ -114,14 +113,14 @@ public sealed unsafe class OverlayRenderer : IDisposable {
 
         lock(frame.Mesh.Gate) {
             if(frame.Mesh.Vertices == null) return false;   // (disposed meanwhile)
-            var target = BackbufferView(backbuffer);
-            var scene = SceneDepthView(sceneDepth, out var sceneTexture);
+            var target = game.Backbuffer(backbuffer);
+            var scene = game.SceneDepth(sceneDepth, out var sceneTexture);
             HasSceneDepth = scene != null;
             // supersample small silhouettes without filling the whole tile
             var tile = Vector2.Clamp(new Vector2(MathF.Ceiling(crop.Size.X * 1.5f), MathF.Ceiling(crop.Size.Y * 1.5f)), new Vector2(96), new Vector2(TileSize));
             var constants = ConstantsFor(frame, localToClip, crop, screen, tile, sceneSize, sceneTexture, scene != null, reversed, toCamera);
 
-            var c = Immediate1(immediate);
+            var c = game.Context(immediate);
             SavedState.Take(c, out var saved);
             try {
                 saved.ClearInterfering(c);
@@ -133,11 +132,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
 
     /// <summary>Lets go of the game's textures. Call it before ResizeBuffers, which fails while anything holds the
     /// backbuffer. Everything else stays, so drawing goes on after a resize without a hitch.</summary>
-    public void ReleaseTargets() {
-        D3D.Release(ref backbufferView);
-        D3D.Release(ref sceneDepthView);
-        backbufferSeen = sceneDepthSeen = null;
-    }
+    public void ReleaseTargets() => game.ReleaseTargets();
 
     /// <summary>Draws a little scene that is then thrown away, on a context of its own. .NET compiles code the first time
     /// it runs, and that took 5 to 10 ms out of the first real frame. This way it happens here, on the caller's worker.</summary>
@@ -169,14 +164,13 @@ public sealed unsafe class OverlayRenderer : IDisposable {
                     Mesh = mesh, Bones = i == 0 ? first : second, Anchor = Vector3.Zero, Tint = Vector4.One, Camera = new Vector3(0, 0, 5), Time = i,
                     ViewProjection = Matrix4x4.CreateLookAt(new Vector3(0, 0, 5), Vector3.Zero, Vector3.UnitY) * Matrix4x4.CreatePerspectiveFieldOfView(1f, 1f, 0.1f, 100f),
                 });
-                var target = backbufferView;
+                var target = game.Backbuffer(screen);
                 passes.Next(1, &target, tileDepth, depth, screen);
                 passes.EndFrame();
             }
         } finally {
             ReleaseTargets();
-            D3D.Release(ref immediate1);
-            immediateSeen = null;
+            game.ReleaseContext();
             blend = new PoseBlend();
             bonesSent = false;
             HasSceneDepth = false;
@@ -199,8 +193,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
             0, 0, 1, 0,
             shift.X, shift.Y, 0, 1);
 
-        var used = new Vector2(sceneSize.X > 0 ? MathF.Min(sceneSize.X, sceneTexture.X) : sceneTexture.X, sceneSize.Y > 0 ? MathF.Min(sceneSize.Y, sceneTexture.Y) : sceneTexture.Y);
-        var texels = used / screen;
+        var texels = GameViews.TexelsPerPixel(sceneSize, sceneTexture, screen);
         // 4 mm toward the camera, projected once here instead of for every pixel
         var length = toCamera.Length();
         var bias = length > 1e-6f ? Vector4.Transform(new Vector4(toCamera * (0.004f / length), 0f), localToClip) : Vector4.Zero;
@@ -208,7 +201,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
             LocalToClip = m,
             SceneTexel = new Vector4(crop.From * texels, crop.Size.X * texels.X / tile.X, crop.Size.Y * texels.Y / tile.Y),
             SceneLimitAndUv = new Vector4(MathF.Max(sceneTexture.X - 1, 0), MathF.Max(sceneTexture.Y - 1, 0), tile.X / TileSize, tile.Y / TileSize),
-            Style = new Vector4(frame.Tint.W, hasScene ? 1f : 0f, reversed ? 1f : -1f, 0f),
+            Style = new Vector4(frame.Tint.W, hasScene ? 1f : 0f, reversed ? 1f : -1f, frame.Mesh.EndFade),
             Bias = new Vector4(bias.Z, bias.W, 0f, 0f),
             Tint = frame.Tint,
         };
@@ -216,7 +209,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
 
     private void Record(ID3D11DeviceContext* c, SkinnedMesh mesh, ID3D11RenderTargetView* target, ID3D11ShaderResourceView* scene,
         in FrameConstants constants, OverlayCrop crop, Vector2 tile, bool reversed) {
-        fixed(FrameConstants* data = &constants) Write(c, frameConstants, data, sizeof(FrameConstants));
+        fixed(FrameConstants* data = &constants) D3D.Write(c, frameConstants, data, sizeof(FrameConstants));
         if(!bonesSent) SendBones(c);
 
         // the mesh, into the tile
@@ -278,57 +271,6 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         bonesSent = true;
     }
 
-    private static void Write(ID3D11DeviceContext* c, ID3D11Buffer* buffer, void* data, int length) {
-        D3D11_MAPPED_SUBRESOURCE map;
-        D3D.Check(c->Map((ID3D11Resource*)buffer, 0, D3D11_MAP.D3D11_MAP_WRITE_DISCARD, 0, &map), "write the constants");
-        Buffer.MemoryCopy(data, map.pData, length, length);
-        c->Unmap((ID3D11Resource*)buffer, 0);
-    }
-
-    private ID3D11DeviceContext1* Immediate1(ID3D11DeviceContext* immediate) {
-        if(immediateSeen == immediate) return immediate1;
-        D3D.Release(ref immediate1);
-        ID3D11DeviceContext1* c;
-        D3D.Check(immediate->QueryInterface(Windows.__uuidof<ID3D11DeviceContext1>(), (void**)&c), "get D3D 11.1");
-        immediateSeen = immediate;
-        return immediate1 = c;
-    }
-
-    private ID3D11RenderTargetView* BackbufferView(ID3D11Texture2D* texture) {
-        if(texture == backbufferSeen) return backbufferView;
-        D3D.Release(ref backbufferView);
-        backbufferSeen = null;
-        ID3D11RenderTargetView* view;
-        D3D.Check(device->CreateRenderTargetView((ID3D11Resource*)texture, null, &view), "create a view of the backbuffer");
-        backbufferSeen = texture;
-        return backbufferView = view;
-    }
-
-    private ID3D11ShaderResourceView* SceneDepthView(ID3D11Texture2D* texture, out Vector2 size) {
-        size = default;
-        if(texture == null) return null;
-        D3D11_TEXTURE2D_DESC desc;
-        texture->GetDesc(&desc);
-        size = new Vector2(desc.Width, desc.Height);
-        if(texture == sceneDepthSeen) return sceneDepthView;
-        D3D.Release(ref sceneDepthView);
-        sceneDepthSeen = null;
-        var format = desc.Format switch {
-            DXGI_FORMAT_R32_TYPELESS => DXGI_FORMAT_R32_FLOAT,
-            DXGI_FORMAT_R24G8_TYPELESS => DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
-            DXGI_FORMAT_R32G8X24_TYPELESS => DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
-            DXGI_FORMAT_R16_TYPELESS => DXGI_FORMAT_R16_UNORM,
-            _ => DXGI_FORMAT_UNKNOWN,
-        };
-        if(format == DXGI_FORMAT_UNKNOWN || desc.SampleDesc.Count != 1 || (desc.BindFlags & (uint)D3D11_BIND_SHADER_RESOURCE) == 0) return null;
-        var view = new D3D11_SHADER_RESOURCE_VIEW_DESC { Format = format, ViewDimension = D3D_SRV_DIMENSION.D3D_SRV_DIMENSION_TEXTURE2D };
-        view.Texture2D.MipLevels = 1;
-        ID3D11ShaderResourceView* made;
-        if(device->CreateShaderResourceView((ID3D11Resource*)texture, &view, &made).FAILED) return null;
-        sceneDepthSeen = texture;
-        return sceneDepthView = made;
-    }
-
     private void MakeTile() {
         ID3D11Texture2D* texture = null;
         try {
@@ -355,23 +297,12 @@ public sealed unsafe class OverlayRenderer : IDisposable {
     }
 
     private void MakeStates() {
-        var rasterDesc = new D3D11_RASTERIZER_DESC { FillMode = D3D11_FILL_MODE.D3D11_FILL_SOLID, CullMode = D3D11_CULL_MODE.D3D11_CULL_NONE, DepthClipEnable = true };
-        ID3D11RasterizerState* rasterState;
-        D3D.Check(device->CreateRasterizerState(&rasterDesc, &rasterState), "create the raster state");
-        raster = rasterState;
-        forwardDepth = DepthState(true, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_LESS_EQUAL);
-        reversedDepth = DepthState(true, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_GREATER_EQUAL);
-        noDepth = DepthState(false, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_ALWAYS);
+        raster = D3D.BothSides(device);
+        forwardDepth = D3D.DepthState(device, true, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_LESS_EQUAL);
+        reversedDepth = D3D.DepthState(device, true, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_GREATER_EQUAL);
+        noDepth = D3D.DepthState(device, false, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_ALWAYS);
 
-        var blendDesc = new D3D11_BLEND_DESC();
-        blendDesc.RenderTarget[0] = new D3D11_RENDER_TARGET_BLEND_DESC {
-            BlendEnable = true, SrcBlend = D3D11_BLEND.D3D11_BLEND_SRC_ALPHA, DestBlend = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA,
-            BlendOp = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, SrcBlendAlpha = D3D11_BLEND.D3D11_BLEND_ONE,
-            DestBlendAlpha = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA, BlendOpAlpha = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, RenderTargetWriteMask = 15,
-        };
-        ID3D11BlendState* blendState;
-        D3D.Check(device->CreateBlendState(&blendDesc, &blendState), "create the blend state");
-        alpha = blendState;
+        alpha = D3D.AlphaBlend(device);
 
         var samplerDesc = new D3D11_SAMPLER_DESC {
             Filter = D3D11_FILTER.D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, AddressU = D3D11_TEXTURE_ADDRESS_MODE.D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -381,20 +312,6 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         ID3D11SamplerState* samplerState;
         D3D.Check(device->CreateSamplerState(&samplerDesc, &samplerState), "create the sampler");
         sampler = samplerState;
-    }
-
-    private ID3D11DepthStencilState* DepthState(bool enabled, D3D11_COMPARISON_FUNC comparison) {
-        var keep = new D3D11_DEPTH_STENCILOP_DESC {
-            StencilFailOp = D3D11_STENCIL_OP.D3D11_STENCIL_OP_KEEP, StencilDepthFailOp = D3D11_STENCIL_OP.D3D11_STENCIL_OP_KEEP,
-            StencilPassOp = D3D11_STENCIL_OP.D3D11_STENCIL_OP_KEEP, StencilFunc = D3D11_COMPARISON_FUNC.D3D11_COMPARISON_ALWAYS,
-        };
-        var desc = new D3D11_DEPTH_STENCIL_DESC {
-            DepthEnable = enabled, DepthWriteMask = enabled ? D3D11_DEPTH_WRITE_MASK.D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK.D3D11_DEPTH_WRITE_MASK_ZERO,
-            DepthFunc = comparison, FrontFace = keep, BackFace = keep,
-        };
-        ID3D11DepthStencilState* state;
-        D3D.Check(device->CreateDepthStencilState(&desc, &state), "create a depth state");
-        return state;
     }
 
     private void MakeShaders() {
@@ -424,22 +341,14 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         var composite = D3D.Shader("CompositeVS");
         fixed(byte* code = composite) D3D.Check(device->CreateVertexShader(code, (nuint)composite.Length, null, &vs), "create the composite vertex shader");
         compositeVs = vs;
-        meshPs = PixelShader("MeshPS");
-        compositePs = PixelShader("CompositePS");
-    }
-
-    private ID3D11PixelShader* PixelShader(string name) {
-        var bytes = D3D.Shader(name);
-        ID3D11PixelShader* ps;
-        fixed(byte* code = bytes) D3D.Check(device->CreatePixelShader(code, (nuint)bytes.Length, null, &ps), $"create the shader {name}");
-        return ps;
+        meshPs = D3D.PixelShader(device, "MeshPS");
+        compositePs = D3D.PixelShader(device, "CompositePS");
     }
 
     /// <inheritdoc/>
     public void Dispose() {
         ReleaseTargets();
-        D3D.Release(ref immediate1);
-        immediateSeen = null;
+        game.ReleaseContext();
         D3D.Release(ref sampler); D3D.Release(ref alpha); D3D.Release(ref raster);
         D3D.Release(ref noDepth); D3D.Release(ref reversedDepth); D3D.Release(ref forwardDepth);
         D3D.Release(ref tileDepth); D3D.Release(ref tileView); D3D.Release(ref tileTarget);

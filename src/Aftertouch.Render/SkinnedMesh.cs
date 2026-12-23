@@ -40,6 +40,11 @@ public sealed unsafe class SkinnedMesh : IDisposable {
         }
     }
 
+    /// <summary>Above 0, the mesh is a band that fades out toward both ends, this steeply: each vertex's
+    /// <see cref="SkinVertex.Opacity"/> is then how far along the band it is, -1 to 1, and the fade is worked out for every
+    /// pixel. So it's smooth on a sleeve of a few big triangles too. 0: opacity is opacity.</summary>
+    public float EndFade { get; init; }
+
     /// <summary>How many bones each pose has.</summary>
     public int BoneCount => Bounds.Count;
 

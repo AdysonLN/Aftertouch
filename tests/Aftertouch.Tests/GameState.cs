@@ -30,10 +30,10 @@ internal sealed unsafe class GameState : IDisposable {
     private readonly World world;
     private readonly ID3D11DeviceContext1* c;
     private readonly List<nint> objects = [];
-    private readonly ID3D11Texture2D* texture, depthTexture;
+    private readonly ID3D11Texture2D* texture, depthTexture, imageTexture;
     private ID3D11RenderTargetView* target;
     private ID3D11DepthStencilView* depth;
-    private ID3D11ShaderResourceView* view;
+    private ID3D11ShaderResourceView* view, image;
     private ID3D11Buffer* buffer, constants;
     private ID3D11VertexShader* vs;
     private ID3D11PixelShader* ps;
@@ -58,6 +58,9 @@ internal sealed unsafe class GameState : IDisposable {
         fixed(ID3D11RenderTargetView** p = &target) Check(device->CreateRenderTargetView((ID3D11Resource*)texture, null, p));
         fixed(ID3D11DepthStencilView** p = &depth) Check(device->CreateDepthStencilView((ID3D11Resource*)depthTexture, null, p));
         fixed(ID3D11ShaderResourceView** p = &view) Check(device->CreateShaderResourceView((ID3D11Resource*)world.Backbuffer, null, p));
+        // (not of the screen: Direct3D itself takes that out of every slot once it's drawn to)
+        imageTexture = world.Texture(DXGI_FORMAT.DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_SHADER_RESOURCE);
+        fixed(ID3D11ShaderResourceView** p = &image) Check(device->CreateShaderResourceView((ID3D11Resource*)imageTexture, null, p));
         fixed(ID3D11Buffer** p = &buffer) Check(Make(new() { ByteWidth = 1024, BindFlags = (uint)(D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER) }, p));
         fixed(ID3D11Buffer** p = &constants) Check(Make(new() { ByteWidth = 4096, BindFlags = (uint)D3D11_BIND_CONSTANT_BUFFER }, p));
         var code = Compile("VS", "vs_5_0");
@@ -98,7 +101,8 @@ internal sealed unsafe class GameState : IDisposable {
         c->Begin((ID3D11Asynchronous*)predicate);
         c->End((ID3D11Asynchronous*)predicate);
         foreach(var o in new[] { (nint)target, (nint)depth, (nint)view, (nint)buffer, (nint)constants, (nint)vs, (nint)ps, (nint)gs, (nint)hs, (nint)ds, (nint)layout,
-            (nint)blend, (nint)depthState, (nint)raster, (nint)sampler, (nint)predicate, (nint)texture, (nint)depthTexture }) objects.Add(o);
+            (nint)blend, (nint)depthState, (nint)raster, (nint)sampler, (nint)predicate, (nint)texture, (nint)depthTexture,
+            (nint)image, (nint)imageTexture }) objects.Add(o);
 
         HRESULT Make(D3D11_BUFFER_DESC desc, ID3D11Buffer** made) => device->CreateBuffer(&desc, null, made);
     }
@@ -122,10 +126,13 @@ internal sealed unsafe class GameState : IDisposable {
         c->VSSetConstantBuffers1(0, 1, &k, &first, &count);
         c->VSSetConstantBuffers1(1, 1, &k, &first2, &count2);
         c->PSSetConstantBuffers1(0, 1, &k, &first2, &count);
-        var v = view;
-        c->PSSetShaderResources(0, 1, &v);
+        var views = stackalloc ID3D11ShaderResourceView*[] { view, null, image, image };
+        c->PSSetShaderResources(0, 4, views);
+        views[0] = image;
+        c->VSSetShaderResources(0, 4, views);
         var s = sampler;
         c->PSSetSamplers(0, 1, &s);
+        c->VSSetSamplers(0, 1, &s);
         c->SetPredication(predicate, false);   // (as nothing was drawn within it: draws are skipped)
     }
 
@@ -168,8 +175,13 @@ internal sealed unsafe class GameState : IDisposable {
             c->VSGetConstantBuffers1(slot, 1, &b, &x, &y); Say($"vs constants {slot}: {x} {y}", (nint)b);
             c->PSGetConstantBuffers1(slot, 1, &b, &x, &y); Say($"ps constants {slot}: {x} {y}", (nint)b);
         }
-        ID3D11ShaderResourceView* r; c->PSGetShaderResources(0, 1, &r); Say("image", (nint)r);
-        ID3D11SamplerState* s; c->PSGetSamplers(0, 1, &s); Say("sampler", (nint)s);
+        ID3D11ShaderResourceView* r;
+        for(var slot = 0u; slot < 4; slot++) {
+            c->PSGetShaderResources(slot, 1, &r); Say($"ps image {slot}", (nint)r);
+            c->VSGetShaderResources(slot, 1, &r); Say($"vs image {slot}", (nint)r);
+        }
+        ID3D11SamplerState* s; c->PSGetSamplers(0, 1, &s); Say("ps sampler", (nint)s);
+        c->VSGetSamplers(0, 1, &s); Say("vs sampler", (nint)s);
         ID3D11Predicate* q; BOOL value; c->GetPredication(&q, &value); Say($"predicate {(bool)value}", (nint)q);
         return text.ToString();
     }

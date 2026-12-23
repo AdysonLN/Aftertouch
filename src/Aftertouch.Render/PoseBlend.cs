@@ -21,16 +21,16 @@ internal sealed class PoseBlend {
     public Vector3 Max => max;
 
     /// <summary>Moves on to <paramref name="at"/> (<see cref="Stopwatch"/> ticks). True: <see cref="Bones"/> changed.</summary>
-    public bool Advance(object subject, BoneBounds bounds, Matrix4x4[] goal, int generation, long at) {
+    public bool Advance(object subject, BoneBounds bounds, Matrix4x4[] goal, int generation, long at, bool atOnce = false) {
         var fresh = !ReferenceEquals(this.goal, goal) || !ReferenceEquals(this.subject, subject) || this.generation != generation;
         if(!fresh && arrived) return false;
-        var t = Eased(at);
+        var t = atOnce ? 1f : Eased(at);
         if(fresh) {
-            if(this.goal is { } had && ReferenceEquals(this.subject, subject) && this.generation == generation && had.Length == goal.Length) {
+            if(!atOnce && this.goal is { } had && ReferenceEquals(this.subject, subject) && this.generation == generation && had.Length == goal.Length) {
                 for(var b = 0; b < goal.Length; b++) from[b] = Matrix4x4.Lerp(from[b], had[b], t);
                 start = at;
                 t = 0f;
-            } else {   // (nothing to go on from: there at once)
+            } else {   // (nothing to go on from, or not to be eased: there at once)
                 if(from.Length != goal.Length) { from = new Matrix4x4[goal.Length]; now = new Matrix4x4[goal.Length]; }
                 goal.CopyTo(from, 0);
                 start = at - (long)Duration - 1;

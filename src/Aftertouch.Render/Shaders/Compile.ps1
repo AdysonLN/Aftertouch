@@ -1,6 +1,6 @@
-# Run after editing SkinnedOverlay.hlsl. Commit the outputs so builds also work without a shader compiler.
+# Run after editing SkinnedOverlay.hlsl or Effects.hlsl. Commit the outputs so builds also work without a shader compiler.
 # Uses the compiler Windows comes with (d3dcompiler_47.dll) - no Windows SDK needed.
-param([string[]]$Entries = @('SkinVS', 'MeshPS', 'CompositeVS', 'CompositePS'))
+param([string[]]$Entries = @('SkinVS', 'MeshPS', 'CompositeVS', 'CompositePS', 'EffectVS', 'EffectPS'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -22,8 +22,9 @@ public static class ShaderCompiler {
     }
 }
 '@
-$source = [IO.File]::ReadAllText("$PSScriptRoot\SkinnedOverlay.hlsl")
 foreach ($entry in $Entries) {
+    $file = if ($entry.StartsWith('Effect')) { 'Effects' } else { 'SkinnedOverlay' }
+    $source = [IO.File]::ReadAllText("$PSScriptRoot\$file.hlsl")
     $target = if ($entry.EndsWith('VS')) { 'vs_5_0' } else { 'ps_5_0' }
     [IO.File]::WriteAllBytes("$PSScriptRoot\$entry.cso", [ShaderCompiler]::Compile($source, $entry, $target))
     "$entry compiled"

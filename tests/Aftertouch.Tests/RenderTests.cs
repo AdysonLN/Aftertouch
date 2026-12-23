@@ -112,6 +112,60 @@ public sealed unsafe class OverlayRendererTests {
         Assert.Equal(0, Allocations.Of(() => renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, Frame(world, mesh))));
     }
 
+    /// <summary>How bright it is, down the middle of the screen (0 to 1 of the tint's green over the empty screen's).</summary>
+    private static float[] DownTheMiddle(World world) {
+        var pixels = world.Pixels();
+        var empty = pixels[1] / 255f;
+        var all = world.Tint.Y * world.Tint.W + empty * (1 - world.Tint.W) - empty;
+        return Enumerable.Range(0, world.Height).Select(y => (pixels[(y * world.Width + world.Width / 2) * 4 + 1] / 255f - empty) / all).ToArray();
+    }
+
+    [Fact]
+    public void Fades_a_band_smoothly_toward_both_ends() {
+        using var world = new World(true, 2f, 640, 360);
+        using var renderer = new OverlayRenderer(world.Device);
+        // (two triangles for all of it: a fade from vertex to vertex would never be opaque in the middle)
+        var facing = Matrix4x4.CreateWorld(Vector3.Zero, world.Anchor - world.Camera, Vector3.UnitY);
+        var vertices = new SkinVertex[4];
+        for(var i = 0; i < 4; i++) {
+            vertices[i].RestA = Vector3.Transform(new Vector3(((i & 1) - 0.5f) * 0.1f, (i >> 1) - 0.5f, 0), facing);
+            vertices[i].WeightsA[0] = 1;
+            vertices[i].Opacity = (i >> 1) * 2 - 1;
+        }
+        using var band = new SkinnedMesh(world.Device, vertices, [0, 1, 2, 1, 3, 2], 1) { EndFade = 2f };
+        world.GameBefore();
+        Assert.True(renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, Frame(world, band)));
+        var lit = DownTheMiddle(world);
+        var seen = Enumerable.Range(0, lit.Length).Where(y => lit[y] > 0.02f).ToArray();
+        Assert.InRange(lit[180], 0.97f, 1.03f);
+        Assert.True(seen.Length > 150);
+        Assert.InRange(lit[seen[0]], 0.02f, 0.1f);     // (nothing at the ends, and no edge there)
+        Assert.InRange(lit[seen[^1]], 0.02f, 0.1f);
+        for(var y = seen[0]; y < seen[^1]; y++) Assert.InRange(MathF.Abs(lit[y + 1] - lit[y]), 0f, 0.06f);
+    }
+
+    [Fact]
+    public void Follows_at_once_when_told_to() {
+        using var world = new World(true, 2f, 640, 360);
+        using var renderer = new OverlayRenderer(world.Device);
+        using var other = new OverlayRenderer(world.Device);
+        using var mesh = Square(world, 2f);
+        Matrix4x4[] moved = [Matrix4x4.CreateTranslation(0, 0.1f, 0)];
+        byte[] Drawn(OverlayRenderer by, Matrix4x4[] bones, long time, bool atOnce) {
+            world.GameBefore();
+            Assert.True(by.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, Frame(world, mesh) with { Bones = bones, Time = time, AtOnce = atOnce }));
+            return world.Pixels();
+        }
+        var there = Drawn(other, moved, 1, false);              // (its first pose: there already)
+        Drawn(renderer, Still, 1, false);
+        Assert.NotEqual(there, Drawn(renderer, moved, 2, false));   // (eased: barely on its way)
+        Assert.Equal(there, Drawn(renderer, moved, 3, true));       // (told while under way)
+        Drawn(renderer, Still, 4, true);
+        Assert.Equal(there, Drawn(renderer, moved, 5, true));       // (a new pose)
+        Assert.Equal(there, Drawn(renderer, Still, 6, false));      // (eased again: sets off from where it was)
+        Assert.NotEqual(there, Drawn(renderer, Still, 6 + Stopwatch.Frequency, false));
+    }
+
     [Fact]
     public void Turns_down_what_it_cannot_draw() {
         using var world = new World(true, 2f, 640, 360);
