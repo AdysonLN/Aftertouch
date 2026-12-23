@@ -8,7 +8,9 @@ namespace Aftertouch.Scheduler;
 /// the next from whatever is current by then. Nothing queues up. All members are for the one thread that owns this; only
 /// the work itself runs elsewhere. Give the work copies of what it needs, never game pointers.
 /// </summary>
-public sealed class LatestJob<T> {
+/// <param name="discard">Called with a result nobody will get, as <see cref="TryTake"/> or <see cref="Drain"/> drops it:
+/// for one that has to be disposed. Leave it out where the work may return something still in use.</param>
+public sealed class LatestJob<T>(Action<T>? discard = null) {
     private Task<T>? job;
     private int generation, jobGeneration;
 
@@ -25,15 +27,17 @@ public sealed class LatestJob<T> {
     }
 
     /// <summary>Takes a finished job's result, without waiting. False while it runs, when there is none, or when it was
-    /// started before the last <see cref="Invalidate"/>. Rethrows what the work threw. Either way, once the job has ended
-    /// the next can start.</summary>
+    /// started before the last <see cref="Invalidate"/>. Rethrows what the work threw, unless it was invalidated. Either
+    /// way, once the job has ended the next can start.</summary>
     public bool TryTake(out T? result) {
         result = default;
         if(job is not { IsCompleted: true } done) return false;
+        if(jobGeneration != generation) {
+            Drop(done);
+            return false;
+        }
         job = null;
-        var made = done.GetAwaiter().GetResult();
-        if(jobGeneration != generation) return false;
-        result = made;
+        result = done.GetAwaiter().GetResult();
         return true;
     }
 
@@ -45,8 +49,13 @@ public sealed class LatestJob<T> {
     public bool Drain(TimeSpan timeout) {
         if(job == null) return true;
         if(Task.WaitAny([job], timeout) < 0) return false;
-        _ = job.Exception;   // (seen: not reported later as unobserved)
-        job = null;
+        Drop(job);
         return true;
+    }
+
+    private void Drop(Task<T> done) {
+        job = null;
+        if(done.IsCompletedSuccessfully) discard?.Invoke(done.Result);
+        else _ = done.Exception;   // (seen: not reported later as unobserved)
     }
 }

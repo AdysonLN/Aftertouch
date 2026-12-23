@@ -59,7 +59,7 @@ Clone with `--recurse-submodules`, or run `git submodule update --init` afterwar
 Making a renderer or a mesh is slow. Do it on a worker thread, and draw once it's there:
 
 ```csharp
-private readonly LatestJob<OverlayRenderer> making = new();
+private readonly LatestJob<OverlayRenderer> making = new(unused => unused.Dispose());
 private OverlayRenderer? renderer;
 
 // each frame, until it's there
@@ -81,7 +81,7 @@ if(passes.Wants(count, targets, depth) && passes.Next(count, targets, depth, sce
 - Call `passes.EndFrame()` at `Present`.
 - Call `passes.EndFrame()` and `renderer.ReleaseTargets()` before `ResizeBuffers`.
 - Keep the hooks from running at the same time as each other, or as `Dispose`.
-- On unload, wait for running jobs with `LatestJob.Drain`.
+- On unload, wait for running jobs with `LatestJob.Drain`. It also discards a renderer that was made but never taken. If it returns false, the job is still using the device: don't free anything it uses yet.
 
 ## Building and testing
 
