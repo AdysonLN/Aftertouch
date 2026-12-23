@@ -26,6 +26,7 @@ It covers three things: reusing memory, spreading work over frames, and drawing 
 | `OverlayRenderer` | Draws a skinned, see-through mesh into the finished scene, hidden by what's in front of it |
 | `EffectRenderer` | Draws smoke, small flames, sparks and poured liquid into the finished scene, in one draw |
 | `ScreenRenderer` | Draws see-through liquid that bends what's behind it, and a drunk or dizzy look over the whole screen |
+| `DepthProbe` | Tells where in the world the scene is under a place on the screen, whether it has collision or not |
 | `SkinnedMesh` | A mesh kept on the graphics card, so each pose only sends its bones |
 | `ScenePasses` | Finds the moment in a frame after the scene and before the game's UI |
 
@@ -129,6 +130,18 @@ screen.Draw(context, backbuffer, sceneDepth, sceneSize, new MoodFrame {
 - `MoodFrame.Calm` leaves out the moving about, for those it makes sick. Give players that choice.
 - Each draw copies the screen once. The mood does so twice while there are trails.
 - `EffectRenderer`'s pours are simpler and cheaper. They're enough further off.
+
+### What's under the mouse
+
+`DepthProbe` reads a small patch of the scene's depth, without waiting for the graphics card. Ask and read at the moment the renderers draw:
+
+```csharp
+if(probe.Read(context) is { } patch) seen = patch;   // asked a few frames ago
+probe.Ask(context, sceneDepth, sceneSize, screenSize, mouse, radius, characterPosition, viewProjection);
+```
+
+- `patch[x, y]` is a place in the world, or null for the sky and off the screen.
+- It finds what's drawn: that includes characters. See-through things such as glass usually leave no depth, so it finds what's behind them.
 
 ## Building and testing
 
