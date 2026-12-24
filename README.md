@@ -84,6 +84,7 @@ if(passes.Wants(count, targets, depth)) {
 ```
 
 - `BeforeUi` gives the picture the scene is on, before the UI is drawn onto it. `Next` is for frames without that moment.
+- `overNames` puts it over the nameplates, still under the rest of the UI.
 - `Draw` sets render targets itself, so the hook is called again from inside it. Let those calls straight through.
 - Call `passes.EndFrame()` at `Present`.
 - Call `passes.EndFrame()` and `renderer.ReleaseTargets()` before `ResizeBuffers`.
