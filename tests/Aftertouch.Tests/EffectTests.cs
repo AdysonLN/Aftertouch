@@ -108,6 +108,7 @@ public sealed unsafe class EffectRendererTests {
     [InlineData(EffectKind.Pour, true)]
     [InlineData(EffectKind.Drop, true)]
     [InlineData(EffectKind.Flame, false)]
+    [InlineData(EffectKind.Jet, false)]
     [InlineData(EffectKind.Glow, false)]
     [InlineData(EffectKind.Spark, false)]
     public void Copies_the_screen_only_for_what_is_lit_by_it(EffectKind kind, bool copies) {
@@ -120,7 +121,9 @@ public sealed unsafe class EffectRendererTests {
             Assert.True(Draw(world, renderer, sprites));
             return world.Pixels();
         }
+        var nothing = Drawn(unseen);
         var with = Drawn(unseen, Sprite(kind));
+        Assert.NotEqual(nothing, with);
         Assert.True(renderer.CopiedPicture);
         var alone = Drawn(Sprite(kind));
         Assert.Equal(copies, renderer.CopiedPicture);

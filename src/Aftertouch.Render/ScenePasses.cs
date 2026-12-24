@@ -12,10 +12,14 @@ namespace Aftertouch.Render;
 /// </summary>
 public sealed unsafe class ScenePasses {
     private bool sawScene, onBackbuffer, uiBegun, done;
+    // (the nameplates: a pass of their own right after, on the same picture with that depth. following: this frame's looked out for)
+    private bool following, waiting, inNames, namesBefore;
+    private ID3D11Texture2D* namesOn;
+    private ID3D11Resource* namesDepth;
 
     /// <summary>Whether this call can matter at all. Takes no locks and calls nothing.</summary>
     public bool Wants(uint count, ID3D11RenderTargetView** targets, ID3D11DepthStencilView* depth) =>
-        !done && (onBackbuffer || (sawScene ? depth == null ? count == 1 && targets != null : !Colours(count, targets) : depth != null));
+        following || !done && (onBackbuffer || (sawScene ? depth == null ? count == 1 && targets != null : !Colours(count, targets) : depth != null));
 
     private static bool Colours(uint count, ID3D11RenderTargetView** targets) => count > 0 && targets != null && targets[0] != null;
 
@@ -29,9 +33,12 @@ public sealed unsafe class ScenePasses {
     /// <param name="sceneDepth">The scene's depth texture.</param>
     /// <param name="backbuffer">The swapchain's buffer.</param>
     /// <param name="picture">What to draw onto: the game's, bound now, not to be released.</param>
+    /// <param name="overNames">Not before the nameplates, but right after them - still under the rest of the UI. Whether there are
+    /// any is known from the frame before: without them, the moment is as ever.</param>
     public bool BeforeUi(ID3D11DeviceContext* context, uint count, ID3D11RenderTargetView** targets, ID3D11DepthStencilView* depth,
-        ID3D11Texture2D* sceneDepth, ID3D11Texture2D* backbuffer, out ID3D11Texture2D* picture) {
+        ID3D11Texture2D* sceneDepth, ID3D11Texture2D* backbuffer, out ID3D11Texture2D* picture, bool overNames = false) {
         picture = null;
+        if(following) return AfterNames(count, targets, depth, out picture);
         // (only depth, another than the scene's, as large as the screen - and what's been drawn to till now a picture as large, without any)
         if(done || uiBegun || !sawScene || depth == null || Colours(count, targets) || Views((ID3D11View*)depth, sceneDepth)) return false;
         D3D11_TEXTURE2D_DESC screen, desc;
@@ -47,7 +54,32 @@ public sealed unsafe class ScenePasses {
         // (still bound: they stay without these)
         for(var i = 0; i < 2; i++) if(bound[i] != null) bound[i]->Release();
         if(with != null) with->Release();
-        return uiBegun = picture != null;
+        if(picture == null) return false;
+        uiBegun = true;
+        if(!overNames) return true;
+        following = true;
+        namesOn = picture;
+        ID3D11Resource* copy = null;
+        ((ID3D11View*)depth)->GetResource(&copy);
+        copy->Release();
+        namesDepth = copy;
+        waiting = namesBefore;
+        if(!waiting) return true;
+        picture = null;
+        return false;
+    }
+
+    private bool AfterNames(uint count, ID3D11RenderTargetView** targets, ID3D11DepthStencilView* depth, out ID3D11Texture2D* picture) {
+        picture = null;
+        if(count == 1 && targets != null && Views((ID3D11View*)targets[0], namesOn) && Views((ID3D11View*)depth, (ID3D11Texture2D*)namesDepth)) {
+            inNames = true;
+            return false;
+        }
+        if(!inNames) return false;
+        following = false;
+        if(!waiting || done) return false;
+        picture = namesOn;
+        return true;
     }
 
     /// <summary>Colours as the screen has them, not the scene's own light.</summary>
@@ -63,7 +95,7 @@ public sealed unsafe class ScenePasses {
     /// <param name="sceneDepth">The scene's depth texture.</param>
     /// <param name="backbuffer">The swapchain's buffer.</param>
     public bool Next(uint count, ID3D11RenderTargetView** targets, ID3D11DepthStencilView* depth, ID3D11Texture2D* sceneDepth, ID3D11Texture2D* backbuffer) {
-        if(!Wants(count, targets, depth)) return false;
+        if(done || !Wants(count, targets, depth)) return false;
         if(depth != null && Views((ID3D11View*)depth, sceneDepth)) {
             sawScene = true;
             onBackbuffer = false;
@@ -79,7 +111,12 @@ public sealed unsafe class ScenePasses {
     public void Done() => done = true;
 
     /// <summary>At Present and ResizeBuffers.</summary>
-    public void EndFrame() => sawScene = onBackbuffer = uiBegun = done = false;
+    public void EndFrame() {
+        namesBefore = inNames;
+        sawScene = onBackbuffer = uiBegun = done = following = waiting = inNames = false;
+        namesOn = null;
+        namesDepth = null;
+    }
 
     private static ID3D11Texture2D* Texture(ID3D11View* view, D3D11_TEXTURE2D_DESC* desc) {
         ID3D11Resource* resource = null;

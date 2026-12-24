@@ -137,10 +137,10 @@ public sealed unsafe class EffectRenderer : IDisposable {
     /// backbuffer. Everything else stays.</summary>
     public void ReleaseTargets() => game.ReleaseTargets();
 
-    /// <summary>Whether any of them is as light as the picture round it. Flames, their glow and sparks shine by themselves.</summary>
+    /// <summary>Whether any of them is as light as the picture round it. Flames, jets, their glow and sparks shine by themselves.</summary>
     private static bool TakesLight(ReadOnlySpan<EffectSprite> sprites) {
         foreach(ref readonly var sprite in sprites)
-            if(sprite.Kind is not (EffectKind.Flame or EffectKind.Glow or EffectKind.Spark)) return true;
+            if(sprite.Kind is not (EffectKind.Flame or EffectKind.Jet or EffectKind.Glow or EffectKind.Spark)) return true;
         return false;
     }
 

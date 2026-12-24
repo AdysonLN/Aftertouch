@@ -46,6 +46,7 @@ public sealed unsafe class DepthProbe : IDisposable {
     public const int Side = 32;
     internal const float Furthest = 500f;                     // (metres: beyond that it's the sky)
     private const int Waiting = 4;                           // (asked at most before the first is answered)
+    private const int Pause = 500;                           // (milliseconds without a question: what was asked before is of no use now)
 
     private ID3D11Device* device;
     private GameViews game;
@@ -60,6 +61,7 @@ public sealed unsafe class DepthProbe : IDisposable {
     private readonly nint[] answers = new nint[Waiting];     // (ID3D11Texture2D*)
     private readonly Question[] questions = new Question[Waiting];
     private int first, asked;                                // (the oldest that isn't answered, and how many aren't)
+    private long askedAt;                                    // (the last one)
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Constants {
@@ -105,6 +107,7 @@ public sealed unsafe class DepthProbe : IDisposable {
                 D3D.Check(device->CreateTexture2D(&desc, null, &texture), "create the probe's answer");
                 answers[i] = (nint)texture;
             }
+            Rehearse();
         } catch {
             Dispose();
             throw;
@@ -124,6 +127,7 @@ public sealed unsafe class DepthProbe : IDisposable {
     /// <param name="viewProjection">The game camera's view and projection, of this frame.</param>
     public bool Ask(ID3D11DeviceContext* immediate, ID3D11Texture2D* sceneDepth, Vector2 sceneSize, Vector2 screen, Vector2 centre, float radius, Vector3 near, in Matrix4x4 viewProjection) {
         ObjectDisposedException.ThrowIf(device == null, this);
+        ForgetOld();
         if(asked == Waiting || !(screen.X >= 1f && screen.Y >= 1f) || !Matrix4x4.Invert(Matrix4x4.CreateTranslation(near) * viewProjection, out var back)) return false;
         var scene = game.SceneDepth(sceneDepth, out var sceneTexture);
         if(scene == null) return false;
@@ -161,13 +165,39 @@ public sealed unsafe class DepthProbe : IDisposable {
         }
         questions[slot] = new Question { Centre = centre, Screen = screen, Texels = texels, Radius = radius, Near = near, Back = back };
         asked++;
+        askedAt = Environment.TickCount64;
         return true;
     }
 
-    /// <summary>The newest answer that's come. Null: none since the last time.</summary>
+    /// <summary>Asked before a pause: where things were then. By the time since the last question, not each one's age - at a
+    /// few frames a second they're all old.</summary>
+    private void ForgetOld() {
+        if(asked > 0 && Environment.TickCount64 - askedAt > Pause) first = asked = 0;
+    }
+
+    /// <summary>As <see cref="OverlayRenderer"/>'s: asked once here, so the first real question has nothing to compile.</summary>
+    private void Rehearse() {
+        ID3D11DeviceContext* context = null;
+        ID3D11Texture2D* screen = null, depth = null;
+        try {
+            D3D.RehearsalStage(device, &context, &screen, &depth);
+            for(var i = 0; i < 2; i++) Ask(context, depth, Vector2.Zero, new Vector2(16), new Vector2(8), 4f, Vector3.Zero, Matrix4x4.CreatePerspectiveFieldOfView(1f, 1f, 0.1f, 100f));
+        } finally {
+            first = asked = 0;                               // (never sent to the card: no answer comes)
+            ReleaseTargets();
+            game.ReleaseContext();
+            D3D.Release(ref depth);
+            D3D.Release(ref screen);
+            D3D.Release(ref context);
+        }
+    }
+
+    /// <summary>The newest answer that's come. Null: none since the last time. After half a second without a question, what was
+    /// asked before is never answered.</summary>
     /// <param name="immediate">As <see cref="Ask"/>'s.</param>
     public DepthPatch? Read(ID3D11DeviceContext* immediate) {
         ObjectDisposedException.ThrowIf(device == null, this);
+        ForgetOld();
         DepthPatch? newest = null;
         while(asked > 0) {
             var answer = (ID3D11Resource*)answers[first];

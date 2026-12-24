@@ -112,6 +112,44 @@ public sealed unsafe class DepthProbeTests {
         Assert.Equal(300, Answer(world, probe).Centre.X * Width, 0.01f);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Never_answers_what_was_asked_before_a_pause(bool readFirst) {
+        using var world = new World(true, 2f, Width, Height);
+        using var probe = new DepthProbe(world.Device);
+        world.GameBefore(world.DepthAt(0f));
+        // (all the room there is, from the start: nothing's left of the rehearsal)
+        int Fill(float x) {
+            var n = 0;
+            while(n < 20 && Ask(world, probe, new(x, 100))) n++;
+            return n;
+        }
+        var room = Fill(100);
+        Assert.Equal(4, room);
+        world.GameAfter();                                   // (they've all come by now, only not been read)
+        Thread.Sleep(700);
+        if(readFirst) Assert.Null(probe.Read(world.Context));
+        Assert.Equal(room, Fill(300));
+        Assert.Equal(300, Answer(world, probe).Centre.X * Width, 0.01f);
+    }
+
+    [Fact]
+    public void Still_answers_at_a_few_frames_a_second() {
+        using var world = new World(true, 2f, Width, Height);
+        using var probe = new DepthProbe(world.Device);
+        world.GameBefore(world.DepthAt(0f));
+        // (slow frames, with the answers come only after a few: the first question's older than the pause that's too long, but
+        // there was no pause that long)
+        for(var frame = 0; frame < 4; frame++) {
+            if(frame > 0) Thread.Sleep(200);
+            Assert.True(Ask(world, probe, new(100 + frame, 100)));
+        }
+        Assert.False(Ask(world, probe, new(200, 100)));      // (no room: none of them was dropped)
+        world.GameAfter();                                   // (all of them come by now)
+        Assert.Equal(103, Answer(world, probe).Centre.X * Width, 0.01f);
+    }
+
     [Fact]
     public void Leaves_the_context_as_it_was_and_lets_go_of_everything() {
         using var world = new World(true, 2f, Width, Height);

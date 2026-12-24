@@ -199,8 +199,7 @@ public sealed unsafe class ScreenRenderer : IDisposable {
             if(trails) {
                 // (as it came out, at half the size: what the next one's trails are made of)
                 context->OMSetRenderTargets(0, null, null);
-                picture.Take(context, backbuffer);
-                context->CopySubresourceRegion((ID3D11Resource*)lastTexture, 0, 0, 0, 0, (ID3D11Resource*)picture.Texture, 1, null);
+                picture.TakeHalf(context, backbuffer, lastTexture);
                 lastAt = frame.Time;
             }
         } finally {

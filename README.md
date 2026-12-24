@@ -84,6 +84,7 @@ if(passes.Wants(count, targets, depth)) {
 ```
 
 - `BeforeUi` gives the picture the scene is on, before the UI is drawn onto it. `Next` is for frames without that moment.
+- `overNames` puts it over the nameplates, still under the rest of the UI.
 - `Draw` sets render targets itself, so the hook is called again from inside it. Let those calls straight through.
 - Call `passes.EndFrame()` at `Present`.
 - Call `passes.EndFrame()` and `renderer.ReleaseTargets()` before `ResizeBuffers`.
@@ -145,6 +146,7 @@ probe.Ask(context, sceneDepth, sceneSize, screenSize, mouse, radius, characterPo
 ```
 
 - `patch[x, y]` is a place in the world, or null for the sky and off the screen.
+- Stop asking for half a second, and answers still on their way are dropped: they'd be from before the pause.
 - It finds what's drawn: that includes characters. See-through things such as glass usually leave no depth, so it finds what's behind them.
 
 ## Building and testing
