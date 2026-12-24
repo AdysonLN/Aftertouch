@@ -32,6 +32,13 @@ Out EffectVS(Sprite p, uint id : SV_VertexID) {
         float3 side = normalize(cross(float3(0, 1, 0), cross(Right.xyz, Up.xyz)) + Right.xyz * .001);
         world = p.At + Anchor.xyz + side * (c.x * p.Size) - float3(0, 1, 0) * (p.Look.y * (.5 - .5 * c.y));
     }
+    // (a torch's: out of its nozzle the way that points, turned to the camera about itself)
+    if (p.Tone.z > 5.5) {
+        float ca, sa, ce, se; sincos(p.Look.y, sa, ca); sincos(p.Look.z, se, ce);
+        float3 way = float3(ce * sa, se, ce * ca);
+        float3 side = normalize(cross(way, cross(Right.xyz, Up.xyz)) + Right.xyz * .001);
+        world = p.At + Anchor.xyz + side * (c.x * p.Size) + way * ((c.y * .5 + .5) * p.Tone.x);
+    }
     o.Kind = p.Tone.z;
     o.Pos = mul(float4(world, 1), ViewProjection);
     o.Uv = c * float2(.5, -.5) + .5;
@@ -75,7 +82,30 @@ float4 Flame(Out i) {
     float a = body * lerp(.42, .96, rise) * hollow * smoothstep(0, .03, y) * smoothstep(0, .035, 1 - up) * i.Look.x;
     return float4(colour, saturate(a) * Behind(i, .003, .6));
 }
-float3 Tint(float packed) { uint c = (uint)(packed + .5); return float3(c >> 16 & 255, c >> 8 & 255, c & 255) / 255; }
+// A torch's flame, blown out hard: a white-hot cone at the nozzle, a long thin blue one round it, brighter at its edge, roaring.
+float4 Jet(Out i) {
+    float y = 1 - i.Uv.y, t = Anchor.w;
+    float rush = Atlas.SampleLevel(Smooth, float2(.06 + .10 * i.Uv.x, .55 * abs(frac(y * .15 - t * 1.15 + i.Look.w * .13) * 2 - 1) + .05), 2) - .35;
+    float x = (i.Uv.x - .5) * 2 + (rush * .20 + .035 * sin(t * 61 - y * 9)) * y * y;
+    float beat = 1 + .030 * sin(t * 47 + i.Look.w) + .022 * sin(t * 89);
+    float up = saturate(y / (.95 * beat) + rush * .10 * y);
+    float wide = lerp(.40, .66, smoothstep(0, .20, up)) * pow(saturate(1 - up), .62);
+    float d = abs(x) / max(wide, .001);
+    float rim = smoothstep(.40, .80, d) * smoothstep(1, .84, d);
+    float veil = (smoothstep(1, .50, d) * .46 + rim * .34) * (1 - .66 * up) * (1 + rush * .8);
+    float along = saturate(y / (.40 * beat));
+    float narrow = .34 * pow(saturate(1 - along), .70);
+    float e = abs(x) / max(narrow, .001);
+    float core = smoothstep(1, .45, e) * smoothstep(1, .80, along);
+    float halo = saturate(1 - abs(x) / max(narrow + .26, .001)) * smoothstep(1.5, .4, y / (.40 * beat)) * .55;
+    float3 colour = lerp(float3(.26, .58, 1), float3(.44, .40, 1), smoothstep(.30, 1, up));
+    colour = lerp(colour, float3(.48, .80, 1), saturate(halo * 1.6));
+    colour = lerp(colour, lerp(float3(.62, .90, 1), float3(1, 1, 1), smoothstep(.95, .35, e)), core);
+    float a = max(max(veil, halo), core * .97) * smoothstep(0, .015, y) * i.Look.x;
+    return float4(colour, saturate(a) * Behind(i, .003, .6));
+}
+// (rounded, not a half added: past 2^23 that half isn't there to add, and it went up to the next colour)
+float3 Tint(float packed) { uint c = (uint)round(packed); return float3(c >> 16 & 255, c >> 8 & 255, c & 255) / 255; }
 // A pour, the old way: one flat strip with streaks running down it, thinner the faster it falls, in pieces when it's far.
 float4 Pour(Out i) {
     float down = i.Look.z + i.Uv.y * i.Look.y, s = (sqrt(down / 4.9 + .0013) - .036 - Anchor.w) * 6.2832;   // (when it left the lip)
@@ -96,6 +126,7 @@ float4 EffectPS(Out i) : SV_Target {
     if (i.Kind > .5) {
         if (i.Kind < 1.5) { float4 f = Flame(i); if (f.a < .003) discard; return f; }
         if (i.Kind > 3.5 && i.Kind < 4.5) { float4 f = Pour(i); if (f.a < .01) discard; return f; }
+        if (i.Kind > 5.5) { float4 f = Jet(i); if (f.a < .003) discard; return f; }
         float r = length(i.Uv - .5) * 2;
         if (i.Kind > 4.5) {
             float drop = smoothstep(1, .7, r) * saturate(i.Look.x * 1.6) * Behind(i, .002, .5);
@@ -106,7 +137,7 @@ float4 EffectPS(Out i) : SV_Target {
         if (i.Kind < 2.5) {
             float glow = pow(saturate(1 - r), 2.4) * .55 * i.Look.x * Behind(i, i.Reach * .8, .25);
             if (glow < .003) discard;
-            return float4(1, .58, .22, saturate(glow));
+            return float4(i.Look.w > .5 ? Tint(i.Look.w) : float3(1, .58, .22), saturate(glow));
         }
         float spark = smoothstep(1, .3, r) * Behind(i, .002, .5);
         if (spark < .01) discard;

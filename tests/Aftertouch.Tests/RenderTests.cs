@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
@@ -218,6 +219,76 @@ public sealed unsafe class ScenePassesTests {
         }
         Assert.True(draws > 500);
         toScreen->Release(); toOther->Release(); sceneView->Release(); otherView->Release(); otherColour->Release(); otherDepth->Release();
+    }
+
+    // (a frame as the game's: noted from it. s: the scene's depth, u: the UI's, m: another of the scene's as large as the screen, h: a shadow's;
+    // l: the scene's light, p: the picture, b: the backbuffer, q: a small picture)
+    private const string WithUi = "-h -h ls ls ls pm -m lm ls l- ls l- q- p- p- p- -u p- pu l- pu -h p- q- p- b- --";
+
+    [Theory]
+    [InlineData(WithUi, 'p', 16)]                                          // under all of the UI, not at the end
+    [InlineData("-h ls ls l- p- p- b- --", 'b', 7)]                        // no UI at all: over the finished picture
+    [InlineData("-h ls ls l- b- -u b- bu q- b- --", 'b', 5)]               // the scene right onto the backbuffer
+    [InlineData("-h ls ls l- p- -s p- -u pu b- --", 'p', 7)]               // more of the scene in between
+    [InlineData("-h ls ls l- pu -u b- --", 'b', 7)]                        // nothing finished before it
+    [InlineData("-h -u p- -u b- --", ' ', -1)]                             // no scene: none
+    public void Draws_under_the_ui(string frame, char onto, int at) {
+        using var world = new World(true, 2f, 64, 64);
+        ID3D11Texture2D* Colour(DXGI_FORMAT format, uint size) => Made(world, format, D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET, size);
+        ID3D11Texture2D* Depth(uint size) => Made(world, DXGI_FORMAT.DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_BIND_FLAG.D3D11_BIND_DEPTH_STENCIL, size);
+        var textures = new Dictionary<char, nint> {
+            ['p'] = (nint)Colour(DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, 64), ['l'] = (nint)Colour(DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT, 64),
+            ['q'] = (nint)Colour(DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM, 32), ['b'] = (nint)world.Backbuffer,
+            ['u'] = (nint)Depth(64), ['m'] = (nint)Depth(64), ['h'] = (nint)Depth(32), ['s'] = (nint)world.Depth,
+        };
+        var views = new Dictionary<char, nint> { ['-'] = 0 };
+        foreach(var (name, texture) in textures) {
+            if("plqb".Contains(name)) {
+                ID3D11RenderTargetView* v;
+                Assert.True(world.Device->CreateRenderTargetView((ID3D11Resource*)texture, null, &v).SUCCEEDED);
+                views[name] = (nint)v;
+            } else {
+                ID3D11DepthStencilView* v;
+                var asDepth = new D3D11_DEPTH_STENCIL_VIEW_DESC { Format = DXGI_FORMAT.DXGI_FORMAT_D24_UNORM_S8_UINT, ViewDimension = D3D11_DSV_DIMENSION.D3D11_DSV_DIMENSION_TEXTURE2D };
+                Assert.True(world.Device->CreateDepthStencilView((ID3D11Resource*)texture, &asDepth, &v).SUCCEEDED);
+                views[name] = (nint)v;
+            }
+        }
+        var calls = frame.Split(' ');
+        foreach(var ready in new[] { true, false, true }) {
+            // (not ready: not drawn at all this frame, rather than over the UI)
+            var passes = new ScenePasses();
+            for(var again = 0; again < 3; again++) {
+                var drawn = new List<(char, int)>();
+                for(var i = 0; i < calls.Length; i++) {
+                    var target = (ID3D11RenderTargetView*)views[calls[i][0]];
+                    var depth = (ID3D11DepthStencilView*)views[calls[i][1]];
+                    var count = target == null ? 0u : 1u;
+                    if(passes.Wants(count, &target, depth)) {
+                        ID3D11Texture2D* on = null;
+                        if(!passes.BeforeUi(world.Context, count, &target, depth, world.Depth, world.Backbuffer, out on)
+                            && passes.Next(count, &target, depth, world.Depth, world.Backbuffer)) on = world.Backbuffer;
+                        if(on != null) {
+                            drawn.Add((textures.First(t => t.Value == (nint)on).Key, i));
+                            if(ready) passes.Done();
+                        }
+                    }
+                    world.Context->OMSetRenderTargets(count, &target, depth);
+                }
+                passes.EndFrame();
+                if(at < 0) Assert.Empty(drawn); else if(ready || onto == 'p') Assert.Equal([(onto, at)], drawn); else Assert.Equal((onto, at), drawn[0]);
+            }
+        }
+        world.Context->OMSetRenderTargets(0, null, null);
+        foreach(var view in views.Values) if(view != 0) ((IUnknown*)view)->Release();
+        foreach(var (name, texture) in textures) if(name is not ('b' or 's')) ((IUnknown*)texture)->Release();
+    }
+
+    private static ID3D11Texture2D* Made(World world, DXGI_FORMAT format, D3D11_BIND_FLAG bind, uint size) {
+        var desc = new D3D11_TEXTURE2D_DESC { Width = size, Height = size, MipLevels = 1, ArraySize = 1, Format = format, SampleDesc = new DXGI_SAMPLE_DESC(1, 0), BindFlags = (uint)bind };
+        ID3D11Texture2D* made;
+        Assert.True(world.Device->CreateTexture2D(&desc, null, &made).SUCCEEDED);
+        return made;
     }
 }
 
