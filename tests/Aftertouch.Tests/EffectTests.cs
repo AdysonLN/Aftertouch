@@ -30,7 +30,7 @@ public sealed unsafe class EffectRendererTests {
     private static EffectRenderer Make(World world, int capacity = 16) => new(world.Device, Atlas(), Side, capacity);
 
     private static EffectSprite Sprite(EffectKind kind, float size = 0.15f) => new() {
-        Kind = kind, Size = size, Strength = 1, Stretch = 1, Light = 1, Turn = kind == EffectKind.Pour ? 0.3f : 0, Own = kind >= EffectKind.Pour ? EffectSprite.Colour(new(0.9f, 0.4f, 0.1f)) : 3,
+        Kind = kind, Size = size, Strength = 1, Stretch = 1, Light = 1, Turn = kind == EffectKind.Pour ? 0.3f : 0, Own = kind == EffectKind.Glow ? 0 : kind is EffectKind.Pour or EffectKind.Drop ? EffectSprite.Colour(new(0.9f, 0.4f, 0.1f)) : 3,
     };
 
     private static bool Draw(World world, EffectRenderer renderer, params EffectSprite[] sprites) => renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero,
@@ -61,6 +61,7 @@ public sealed unsafe class EffectRendererTests {
     [InlineData(EffectKind.Spark, 2f)]
     [InlineData(EffectKind.Pour, 2f)]
     [InlineData(EffectKind.Drop, 2f)]
+    [InlineData(EffectKind.Jet, 2f)]
     public void Each_kind_is_seen_and_hidden_by_what_is_in_front(EffectKind kind, float distance) {
         using var world = new World(true, distance, 640, 360);
         using var renderer = Make(world);
@@ -124,6 +125,32 @@ public sealed unsafe class EffectRendererTests {
         var alone = Drawn(Sprite(kind));
         Assert.Equal(copies, renderer.CopiedPicture);
         Assert.Equal(with, alone);   // (and it looks just the same)
+    }
+
+    [Fact]
+    public void A_jet_goes_the_way_it_is_aimed() {
+        using var world = new World(true, 2f, 640, 360);
+        using var renderer = Make(world);
+        // (which half of the screen it's in: to the right, to the left, up, down)
+        (long Left, long Right, long Up, long Down) Where(Vector3 way) {
+            var (turn, picture) = EffectSprite.Aim(way);
+            world.GameBefore(world.DepthAt(5f));
+            var was = world.Pixels();
+            Assert.True(Draw(world, renderer, Sprite(EffectKind.Jet, 0.08f) with { Stretch = 0.5f, Turn = turn, Picture = picture }));
+            var now = world.Pixels();
+            long left = 0, right = 0, up = 0, down = 0;
+            for(var y = 0; y < 360; y++) for(var x = 0; x < 640; x++) {
+                var d = Math.Abs(now[(y * 640 + x) * 4 + 2] - was[(y * 640 + x) * 4 + 2]);
+                if(x < 320) left += d; else right += d;
+                if(y < 180) up += d; else down += d;
+            }
+            return (left, right, up, down);
+        }
+        var (one, other) = (Where(Vector3.UnitX), Where(-Vector3.UnitX));
+        Assert.True(Math.Max(one.Left, one.Right) > 10 * Math.Min(one.Left, one.Right), one.ToString());
+        Assert.True(one.Left > one.Right != other.Left > other.Right, $"{one} {other}");
+        var high = Where(Vector3.UnitY);
+        Assert.True(high.Up > 10 * high.Down, high.ToString());
     }
 
     [Fact]

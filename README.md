@@ -25,6 +25,8 @@ It covers three things: reusing memory, spreading work over frames, and drawing 
 |---|---|
 | `OverlayRenderer` | Draws a skinned, see-through mesh into the finished scene, hidden by what's in front of it |
 | `EffectRenderer` | Draws smoke, small flames, sparks and poured liquid into the finished scene, in one draw |
+| `ScreenRenderer` | Draws see-through liquid that bends what's behind it, and a drunk or dizzy look over the whole screen |
+| `DepthProbe` | Tells where in the world the scene is under a place on the screen, whether it has collision or not |
 | `SkinnedMesh` | A mesh kept on the graphics card, so each pose only sends its bones |
 | `ScenePasses` | Finds the moment in a frame after the scene and before the game's UI |
 
@@ -73,11 +75,15 @@ if(renderer == null && !making.TryTake(out renderer))
 In the hook on `OMSetRenderTargets`, before calling the original:
 
 ```csharp
-if(passes.Wants(count, targets, depth) && passes.Next(count, targets, depth, sceneDepth, backbuffer)
-    && renderer.Draw(context, backbuffer, sceneDepth, sceneSize, frame))
-    passes.Done();
+if(passes.Wants(count, targets, depth)) {
+    ID3D11Texture2D* on = null;
+    if(!passes.BeforeUi(context, count, targets, depth, sceneDepth, backbuffer, out on)
+        && passes.Next(count, targets, depth, sceneDepth, backbuffer)) on = backbuffer;
+    if(on != null && renderer.Draw(context, on, sceneDepth, sceneSize, frame)) passes.Done();
+}
 ```
 
+- `BeforeUi` gives the picture the scene is on, before the UI is drawn onto it. `Next` is for frames without that moment.
 - `Draw` sets render targets itself, so the hook is called again from inside it. Let those calls straight through.
 - Call `passes.EndFrame()` at `Present`.
 - Call `passes.EndFrame()` and `renderer.ReleaseTargets()` before `ResizeBuffers`.
@@ -107,6 +113,40 @@ effects.Draw(context, backbuffer, sceneDepth, sceneSize, new EffectFrame {
 - Bring your own smoke pictures: sixteen of them, four by four, one byte for each pixel, with the smaller sizes after it.
 - Take `ViewProjection` from the same frame as the sprites' places, or they trail behind when the camera or the character moves.
 
+### See-through liquid, and a drunk screen
+
+`ScreenRenderer` draws what's made of the finished scene itself. It works like the other two, and has two `Draw` methods:
+
+```csharp
+screen.Draw(context, backbuffer, sceneDepth, sceneSize, new LiquidFrame {
+    Pieces = pieces.AsSpan(0, count),
+    Anchor = anchor, ViewProjection = viewProjection, Time = seconds,
+});
+screen.Draw(context, backbuffer, sceneDepth, sceneSize, new MoodFrame {
+    Drunk = 0.6f, High = 0f, Time = secondsSinceItBegan,
+    Focus = metresToWhatIsLookedAt, Near = whereThatIs, ViewProjection = viewProjection,
+});
+```
+
+- Make the pieces with `LiquidPiece.Stream`, `Drop` and `Landing`. A stream is a chain of lengths, each from one bit of it to the next. Its ripples go by when each bit left the lip, so they fall with it.
+- Draw the mood last: everything drawn before it sways with it.
+- The mouse has to go where the picture went. Send its place on the screen through `MoodFrame.Source` before looking for what's under it.
+- `MoodFrame.Calm` leaves out the moving about, for those it makes sick. Give players that choice.
+- Each draw copies the screen once. The mood does so twice while there are trails.
+- `EffectRenderer`'s pours are simpler and cheaper. They're enough further off.
+
+### What's under the mouse
+
+`DepthProbe` reads a small patch of the scene's depth, without waiting for the graphics card. Ask and read at the moment the renderers draw:
+
+```csharp
+if(probe.Read(context) is { } patch) seen = patch;   // asked a few frames ago
+probe.Ask(context, sceneDepth, sceneSize, screenSize, mouse, radius, characterPosition, viewProjection);
+```
+
+- `patch[x, y]` is a place in the world, or null for the sky and off the screen.
+- It finds what's drawn: that includes characters. See-through things such as glass usually leave no depth, so it finds what's behind them.
+
 ## Building and testing
 
 Needs Windows and the .NET 10 SDK, not the game.
@@ -116,7 +156,7 @@ dotnet test
 .\bench\Run.ps1
 ```
 
-The renderer's tests run on WARP, Windows' software Direct3D. After changing `SkinnedOverlay.hlsl` or `Effects.hlsl`, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
+The renderer's tests run on WARP, Windows' software Direct3D. After changing a `.hlsl` file, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
 
 ## Contributing
 
