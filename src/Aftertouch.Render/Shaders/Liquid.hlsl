@@ -113,6 +113,7 @@ float4 LandingLook(float2 uv, float2 q, float2 side, float2 ahead, float hard, f
 // Kind 7, a drop: At, Size. Kind 8, where it lands: At, Size across, Thick how hard, Side.x how much froth.
 struct Sprite { float3 At : POSITION0; float Size : TEXCOORD0; float4 Look : TEXCOORD1; float4 Tone : TEXCOORD2; };
 //   as laid out now:  Look = thick, turn, picture, own;  Tone = stretch, light, kind, spare
+//   kind: 6, 7 or 8, and in its fraction how milky it is, 0 to .4
 //   a piece of stream: Look = thick, lower.x, lower.y, tint;  Tone = lower.z, age (whole ms) + how much longer the lower's fallen (fraction), kind, born
 struct Out { float4 Pos : SV_Position; float2 Uv : TEXCOORD0; float Far : TEXCOORD1; nointerpolation float Kind : TEXCOORD2; nointerpolation float3 Tint : TEXCOORD3;
              float4 Bit : TEXCOORD4; nointerpolation float4 Ways : TEXCOORD5; };   // (Bit: age, born, thick m, thick px. Ways: a radius to the side and one along, in the picture)
@@ -156,8 +157,9 @@ float Behind(Out i, float soft) {
 float4 LiquidPS(Out i) : SV_Target {
     uint w, h, n; SceneSmall.GetDimensions(0, w, h, n);
     float2 uv = i.Pos.xy / float2(w, h);
-    float4 v = i.Kind < 6.5 ? StreamLook(uv, i.Uv.x, i.Bit.x, i.Bit.y, i.Bit.z, i.Bit.w, i.Ways.xy, i.Ways.zw, i.Tint, 0, 1, .45)
-             : i.Kind < 7.5 ? DropLook(uv, i.Uv * 1.4, i.Bit.z, i.Bit.w, i.Ways.xy, i.Ways.zw, i.Tint, 0, 1)
+    float cloud = saturate(frac(i.Kind) / .4);                                                           // (how milky: with the kind, as its fraction)
+    float4 v = i.Kind < 6.5 ? StreamLook(uv, i.Uv.x, i.Bit.x, i.Bit.y, i.Bit.z, i.Bit.w, i.Ways.xy, i.Ways.zw, i.Tint, cloud, 1, .45)
+             : i.Kind < 7.5 ? DropLook(uv, i.Uv * 1.4, i.Bit.z, i.Bit.w, i.Ways.xy, i.Ways.zw, i.Tint, cloud, 1)
                             : LandingLook(uv, i.Uv, i.Ways.xy, i.Ways.zw, i.Bit.x, i.Bit.y, Anchor.w, i.Tint, 1);
     v.a *= Behind(i, .004);
     if (v.a < .01) discard;
