@@ -75,11 +75,15 @@ if(renderer == null && !making.TryTake(out renderer))
 In the hook on `OMSetRenderTargets`, before calling the original:
 
 ```csharp
-if(passes.Wants(count, targets, depth) && passes.Next(count, targets, depth, sceneDepth, backbuffer)
-    && renderer.Draw(context, backbuffer, sceneDepth, sceneSize, frame))
-    passes.Done();
+if(passes.Wants(count, targets, depth)) {
+    ID3D11Texture2D* on = null;
+    if(!passes.BeforeUi(context, count, targets, depth, sceneDepth, backbuffer, out on)
+        && passes.Next(count, targets, depth, sceneDepth, backbuffer)) on = backbuffer;
+    if(on != null && renderer.Draw(context, on, sceneDepth, sceneSize, frame)) passes.Done();
+}
 ```
 
+- `BeforeUi` gives the picture the scene is on, before the UI is drawn onto it. `Next` is for frames without that moment.
 - `Draw` sets render targets itself, so the hook is called again from inside it. Let those calls straight through.
 - Call `passes.EndFrame()` at `Present`.
 - Call `passes.EndFrame()` and `renderer.ReleaseTargets()` before `ResizeBuffers`.

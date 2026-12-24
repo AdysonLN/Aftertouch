@@ -143,12 +143,13 @@ internal static unsafe class D3D {
         return state;
     }
 
+    /// <summary>Drawn over what's there. Its alpha stays: the game goes on with the picture after.</summary>
     public static ID3D11BlendState* AlphaBlend(ID3D11Device* device) {
         var desc = new D3D11_BLEND_DESC();
         desc.RenderTarget[0] = new D3D11_RENDER_TARGET_BLEND_DESC {
             BlendEnable = true, SrcBlend = D3D11_BLEND.D3D11_BLEND_SRC_ALPHA, DestBlend = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA,
             BlendOp = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, SrcBlendAlpha = D3D11_BLEND.D3D11_BLEND_ONE,
-            DestBlendAlpha = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA, BlendOpAlpha = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, RenderTargetWriteMask = 15,
+            DestBlendAlpha = D3D11_BLEND.D3D11_BLEND_INV_SRC_ALPHA, BlendOpAlpha = D3D11_BLEND_OP.D3D11_BLEND_OP_ADD, RenderTargetWriteMask = 7,
         };
         ID3D11BlendState* state;
         Check(device->CreateBlendState(&desc, &state), "create the blend state");
