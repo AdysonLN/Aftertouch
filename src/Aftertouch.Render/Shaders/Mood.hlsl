@@ -4,7 +4,8 @@ cbuffer Mood : register(b0) {
     float Drunk, High, Time, Focus;                // (Focus: metres to whoever you're looking at - or yourself)
     float4 Depth;                                  // (as Liquid.hlsl's)
     float2 Size, Texels;                           // (the screen; scene depth texels to a pixel)
-    float Shut, Had, Calm, Pad1;                   // (the lids; there's a picture from before; how much of the moving about is left out)
+    float Shut, Had, Calm, Blur;                   // (the lids; there's a picture from before; how much of the moving about is left out; going under: how soft)
+    float Dark, Pad1, Pad2, Pad3;                  // (...and how dark)
 };
 Texture2D<float> Noise : register(t0);
 Texture2D<float> SceneDepth : register(t1);
@@ -118,8 +119,40 @@ float3 MoodLook(float2 uv, float aspect, float drunk, float high, float focus, f
 
 // Heavy lids: a soft dark edge from above and below. shut: 0 open to 1.
 float Lids(float2 uv, float shut) { float y = abs(uv.y - .5) * 2; return 1 - .92 * smoothstep(1.02 - shut * 1.0, 1.22 - shut * .72, y + .10 * (uv.x - .5) * (uv.x - .5) * 4); }
+
+// Going under: soft all over, two of everything, then dark from the sides in, till only the lights are left. blur, dark: 0 to 1.
+// Twelve looks round a spiral, in a picture that's small already: as soft as it likes for the same price, and no squares in it.
+float3 Faint(float3 colour, float2 uv, float aspect, float blur, float dark, float time) {
+    float2 c = (uv - .5) * float2(aspect, 1);
+    if (blur > .003) {
+        float wide = blur * blur * .034 + blur * .004;
+        float level = clamp(log2(max(wide * Size.y * .85, 1)), 0, 6);
+        float2 sway = float2(sin(time * .53), sin(time * .41 + 1)) * (.012 * blur * (1 - Calm));
+        float2 apart = float2(.013 + .007 * sin(time * .37), .004 * sin(time * .29)) * (blur * blur * (1 - Calm));
+        float3 sum = 0; float all = 0;
+        [loop] for (int i = 0; i < 12; i++) {
+            float r = sqrt((i + .5) / 12), a = i * 2.39996 + .6;
+            float2 at = uv + sway + float2(cos(a), sin(a)) * (r * wide) / float2(aspect, 1) + ((i & 1) == 0 ? apart : -apart);
+            float3 one = Picture(at, level);
+            // (what's bright stays longest: lamps grow into soft discs)
+            float w = (1 - .45 * r) * (1 + 2.5 * blur * smoothstep(.45, .95, dot(one, float3(.299, .587, .114))));
+            sum += one * w; all += w;
+        }
+        sum /= all;
+        float grey = dot(sum, float3(.299, .587, .114));
+        sum = lerp(sum, float3(grey, grey, grey), .45 * blur) + max(0, sum - .5) * (1.2 * blur);
+        colour = lerp(colour, sum, smoothstep(0, .35, blur));
+    }
+    // (a hole that closes: never quite round, never quite still)
+    float edge = length(c * float2(.80, 1)) + .020 * sin(atan2(c.y, c.x) * 3 + time * .6);
+    float hole = 1 - smoothstep(lerp(.95, .02, dark), lerp(1.55, .42, dark), edge);
+    return colour * lerp(1, hole, saturate(dark * 2.2)) * (1 - .90 * dark * dark);
+}
 #endif
 void MoodVS(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD0) { uv = float2(id == 1 ? 2 : 0, id == 2 ? 2 : 0); pos = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }
 float4 MoodPS(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
-    return float4(saturate(MoodLook(uv, Size.x / Size.y, Drunk, High, Focus, Time) * Lids(uv, Shut)), 1);
+    float aspect = Size.x / Size.y;
+    float3 colour = MoodLook(uv, aspect, Drunk, High, Focus, Time);
+    if (Blur + Dark > .003) colour = Faint(colour, uv, aspect, Blur, Dark, Time);
+    return float4(saturate(colour * Lids(uv, Shut)), 1);
 }

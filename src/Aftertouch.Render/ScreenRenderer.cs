@@ -37,6 +37,10 @@ public readonly struct MoodFrame {
     public float Eyelids { get; init; }
     /// <summary>How much of the moving about is left out, for those it makes sick: 0 none, 1 all of it. The trails go too.</summary>
     public float Calm { get; init; }
+    /// <summary>Going under, 0 to 1: all of it soft, till there's nothing left but lights.</summary>
+    public float Blur { get; init; }
+    /// <summary>...and dark, from the sides in. 1: next to nothing left.</summary>
+    public float Dark { get; init; }
 
     /// <summary>What's seen at a place on the screen was here before it swayed (0 to 1 each way, both). For the mouse: send it through
     /// this before looking for what's under it. The same sums as MoodWarp in Mood.hlsl.</summary>
@@ -96,7 +100,8 @@ public sealed unsafe class ScreenRenderer : IDisposable {
         public float Drunk, High, Time, Focus;
         public Vector4 Depth;
         public Vector2 Size, Texels;
-        public float Eyelids, HasLast, Calm, Unused;
+        public float Eyelids, HasLast, Calm, Blur;
+        public float Dark, Unused1, Unused2, Unused3;
     }
 
     /// <param name="device">The game's device.</param>
@@ -179,13 +184,13 @@ public sealed unsafe class ScreenRenderer : IDisposable {
     /// <inheritdoc cref="Draw(ID3D11DeviceContext*, ID3D11Texture2D*, ID3D11Texture2D*, Vector2, in LiquidFrame)"/>
     public bool Draw(ID3D11DeviceContext* immediate, ID3D11Texture2D* backbuffer, ID3D11Texture2D* sceneDepth, Vector2 sceneSize, in MoodFrame frame) {
         ObjectDisposedException.ThrowIf(device == null, this);
-        if(!(frame.Drunk > 0f || frame.High > 0f || frame.Eyelids > 0f)) return false;
+        if(!(frame.Drunk > 0f || frame.High > 0f || frame.Eyelids > 0f || frame.Blur > 0f || frame.Dark > 0f)) return false;
         if(!Begin(backbuffer, sceneDepth, sceneSize, frame.ViewProjection, frame.Near, out var on)) return false;
         var trails = frame.High > 0.001f && frame.Calm < 1f && FitLast(on.Desc);
         var follows = trails && lastAt is { } before && frame.Time >= before && frame.Time - before < TrailsLast;
         var values = new MoodConstants {
             Drunk = frame.Drunk, High = frame.High, Time = frame.Time, Focus = frame.Focus, Depth = on.Distance, Size = on.Size, Texels = on.Texels,
-            Eyelids = frame.Eyelids, HasLast = follows ? 1f : 0f, Calm = frame.Calm,
+            Eyelids = frame.Eyelids, HasLast = follows ? 1f : 0f, Calm = frame.Calm, Blur = frame.Blur, Dark = frame.Dark,
         };
         lastAt = null;
         var c = game.Context(immediate);
