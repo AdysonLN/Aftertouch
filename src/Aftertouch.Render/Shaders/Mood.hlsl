@@ -6,6 +6,9 @@ cbuffer Mood : register(b0) {
     float2 Size, Texels;                           // (the screen; scene depth texels to a pixel)
     float Shut, Had, Calm, Blur;                   // (the lids; there's a picture from before; how much of the moving about is left out; going under: how soft)
     float Dark, Pad1, Pad2, Pad3;                  // (...and how dark)
+    float2 Eyes; float Dart, Smear;                // (caffeine: where the eyes have run off to, how much they do that, how far they've still to go)
+    float Sharp, Scrawl, Rays, Twitch;             // (all of it too sharp; outlines drawn over and over; the sides run in; a lid that jumps)
+    float Ring, Thump; float2 Quake;              // (a heartbeat's wave: how far out it is, how much of one; all of it a pixel or two off)
 };
 Texture2D<float> Noise : register(t0);
 Texture2D<float> SceneDepth : register(t1);
@@ -47,7 +50,7 @@ float2 MoodWarp(float2 uv, float aspect, float drunk, float high, float time) {
     // breathing: walls and floor in and out, in cells that don't keep time with each other
     float2 cell = float2(sin(c.x * 9 + 1.3 * sin(c.y * 5 + time * .31)), sin(c.y * 10 + 1.3 * sin(c.x * 6 - time * .27)));
     c += cell * (.0040 * high * (.6 + .4 * sin(time * .7))) * (.30 + .70 * edge);
-    return c / float2(aspect, 1) + .5;
+    return c / float2(aspect, 1) + .5 + Quake;
 }
 
 float3 TurnHue(float3 c, float by) {
@@ -117,6 +120,78 @@ float3 MoodLook(float2 uv, float aspect, float drunk, float high, float focus, f
     return colour * dark;
 }
 
+// Too much coffee: each of these by itself, or all together. Nothing here makes the whole picture lighter and darker.
+float Dice(float2 at) { return frac(sin(dot(at, float2(12.9898, 78.233))) * 43758.547); }
+float3 Caffeine(float3 colour, float2 uv, float aspect, float time) {
+    float2 wide = float2(aspect, 1), c = (uv - .5) * wide, at = MoodWarp(uv, aspect, Drunk * (1 - Calm), High * (1 - Calm), time);
+    float from = length(c);
+    float3 weigh = float3(.299, .587, .114);
+
+    // --- too sharp: every edge harder than it is, the light a little colder
+    if (Sharp > .002) {
+        float3 fine = Picture(at, 0), near = Picture(at, 1.3), broad = Picture(at, 3);
+        colour += clamp((fine - near) * 1.7 + (near - broad) * .35, -.15, .15) * Sharp;
+        float g = dot(colour, weigh);
+        colour = lerp(colour, (colour + (colour - g) * .10 + (g - .35) * .16) * float3(.93, 1.0, 1.08), Sharp);
+    }
+
+    // --- restless eyes: only where they are is it sharp, and they're never there for long
+    if (Dart > .002) {
+        float off = length((uv - Eyes) * wide), out2 = smoothstep(.17, .66, off) * Dart;
+        colour = lerp(colour, Picture(at, 1 + 1.8 * out2), saturate(out2 * 1.5) * .85);
+        // (on their way over: a short smear along it)
+        if (Smear > .02) {
+            float2 way = (Eyes - .5) * (Smear * .030);
+            colour = lerp(colour, (Picture(at - way, 1) + Picture(at, 1) + Picture(at + way, 1)) / 3, .6 * Dart * Smear);
+        }
+        colour *= 1 - .10 * out2;
+        colour += clamp((Picture(at, 0) - Picture(at, 1.6)) * 1.1, -.12, .12) * ((1 - smoothstep(.05, .32, off)) * Dart);
+    }
+
+    // --- a heartbeat goes out through the picture: a wave from the middle, a hand's breadth wide, gone at the sides
+    if (Thump > .002) {
+        float d = (from - Ring) / .080, wave = exp(-d * d) * smoothstep(.10, .30, from) * Thump;
+        float2 pull = c / max(from, .001) / wide * wave;
+        float3 moved = Picture(at - pull * .018, .3);
+        colour = lerp(colour, moved + (moved - Picture(at + pull * .012, 1.4)) * .7, saturate(wave * 1.6));
+        colour *= 1 - .09 * Thump * (1 - saturate(Ring * 1.1)) * smoothstep(.45, 1.0, from);      // (the sides a tenth darker with it, no more)
+    }
+
+    // --- what's at the sides runs in: thin streaks, each in its own time
+    if (Rays > .002) {
+        float round = atan2(c.y, c.x) * 25.465, much = 0;                                          // (a hundred and sixty ways round)
+        [loop] for (int k = 0; k < 2; k++) {
+            float way = floor(round + k * .5), n = time * (.85 + .5 * Dice(float2(way, 3.1 + k))) + Dice(float2(way, 7.7 + k)) * 9, life = frac(n);
+            float some = step(.55, Dice(float2(way, floor(n) + 11.3 * k))), side = 1 - abs(frac(round + k * .5) * 2 - 1);
+            float head = lerp(1.10, .44, life * life);
+            float along = smoothstep(head, head + .05, from) * (1 - smoothstep(head + .10, head + .38, from));
+            much += some * along * smoothstep(.35, .95, side * (.55 + .8 * saturate((from - head) * 2.2))) * sin(life * 3.14159);
+        }
+        // (light on dark, dark on light: seen by day too)
+        colour = lerp(colour, lerp(float3(.93, .97, 1), float3(.10, .12, .16), smoothstep(.42, .62, dot(colour, weigh))), saturate(much) * .46 * Rays);
+    }
+
+    // --- outlines, drawn over and over by a hand that shakes: twice, and seven times a second somewhere else. Far off, hardly
+    if (Scrawl > .002) {
+        float turn = floor(time * 7 * (1 - Calm)), ink = 0, g = dot(colour, weigh);
+        [loop] for (int i = 0; i < 2; i++) {
+            float2 seed = float2(Dice(float2(turn, 1.7 + i)), Dice(float2(turn, 5.3 + i))) * 31;
+            float2 q = at + (float2(Bumps(c * .62 + seed), Bumps(c * .62 + seed.yx + 13)) - .5) * (.024 * (.5 + .5 * Scrawl)) / wide;
+            float2 px = float2(1, aspect) * (.95 / 720 / aspect);
+            float gx = dot(Picture(q + float2(px.x, 0), 1) - Picture(q - float2(px.x, 0), 1), weigh), gy = dot(Picture(q + float2(0, px.y), 1) - Picture(q - float2(0, px.y), 1), weigh);
+            // (a pen that skips)
+            ink = max(ink, smoothstep(.05, .14, sqrt(gx * gx + gy * gy) / (.22 + .9 * dot(Picture(q, 2.5), weigh))) * smoothstep(.22, .45, Bumps(c * 1.9 + seed * .7)));
+        }
+        ink *= lerp(1, .35, smoothstep(4, 13, Far(at)));
+        // (in the dark: chalk)
+        colour = lerp(colour, lerp(float3(.88, .93, 1), float3(.03, .04, .07), smoothstep(.09, .20, g)), ink * lerp(.45, .80, smoothstep(.09, .22, g)) * Scrawl);
+    }
+
+    // --- a lid that jumps by itself: the outer corner of the one eye
+    if (Twitch > .002) colour *= 1 - .82 * smoothstep(-.055, .020, .20 * Twitch * smoothstep(.20, .90, uv.x) - uv.y) * smoothstep(.15, .60, uv.x) * saturate(Twitch * 3);
+    return colour;
+}
+
 // Heavy lids: a soft dark edge from above and below. shut: 0 open to 1.
 float Lids(float2 uv, float shut) { float y = abs(uv.y - .5) * 2; return 1 - .92 * smoothstep(1.02 - shut * 1.0, 1.22 - shut * .72, y + .10 * (uv.x - .5) * (uv.x - .5) * 4); }
 
@@ -153,6 +228,7 @@ void MoodVS(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv :
 float4 MoodPS(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     float aspect = Size.x / Size.y;
     float3 colour = MoodLook(uv, aspect, Drunk, High, Focus, Time);
+    if (Sharp + Dart + Thump + Rays + Scrawl + Twitch > .003) colour = Caffeine(colour, uv, aspect, Time);
     if (Blur + Dark > .003) colour = Faint(colour, uv, aspect, Blur, Dark, Time);
     return float4(saturate(colour * Lids(uv, Shut)), 1);
 }

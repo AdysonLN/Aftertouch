@@ -42,6 +42,28 @@ public readonly struct MoodFrame {
     /// <summary>...and dark, from the sides in. 1: next to nothing left.</summary>
     public float Dark { get; init; }
 
+    /// <summary>Too much caffeine, 0 to 1: every edge harder, the light colder.</summary>
+    public float Sharp { get; init; }
+    /// <summary>Eyes that won't rest, 0 to 1: sharp only at <see cref="Eyes"/>. Smear: how fast they're on their way there.</summary>
+    public float Dart { get; init; }
+    /// <inheritdoc cref="Dart"/>
+    public float Smear { get; init; }
+    /// <summary>Where they look, on the screen: 0 to 1 each way.</summary>
+    public Vector2 Eyes { get; init; }
+    /// <summary>A heartbeat, 0 to 1. Ring: how far its wave is out, in screen heights from the middle.</summary>
+    public float Thump { get; init; }
+    /// <inheritdoc cref="Thump"/>
+    public float Ring { get; init; }
+    /// <summary>Thin streaks run in from the sides, 0 to 1.</summary>
+    public float Rays { get; init; }
+    /// <summary>Every outline drawn over and over by a hand that shakes, 0 to 1.</summary>
+    public float Scrawl { get; init; }
+    /// <summary>One corner of an eyelid that jumps, 0 to 1.</summary>
+    public float Twitch { get; init; }
+    /// <summary>All of the picture that much off its place this moment, in parts of the screen: a hundredth is a lot.</summary>
+    public Vector2 Quake { get; init; }
+    internal bool Wired => Sharp + Dart + Thump + Rays + Scrawl + Twitch + Quake.LengthSquared() * 1e6f > 0.002f;
+
     /// <summary>What's seen at a place on the screen was here before it swayed (0 to 1 each way, both). For the mouse: send it through
     /// this before looking for what's under it. The same sums as MoodWarp in Mood.hlsl.</summary>
     /// <param name="uv">The place on the screen.</param>
@@ -61,7 +83,7 @@ public readonly struct MoodFrame {
         c += swim * (0.0062f * drunk * drunk * (0.35f + 0.65f * edge));
         var cell = new Vector2(MathF.Sin(c.X * 9f + 1.3f * MathF.Sin(c.Y * 5f + time * 0.31f)), MathF.Sin(c.Y * 10f + 1.3f * MathF.Sin(c.X * 6f - time * 0.27f)));
         c += cell * (0.0040f * high * (0.6f + 0.4f * MathF.Sin(time * 0.7f)) * (0.30f + 0.70f * edge));
-        return c / wide + half;
+        return c / wide + half + Quake;
     }
 }
 
@@ -102,6 +124,11 @@ public sealed unsafe class ScreenRenderer : IDisposable {
         public Vector2 Size, Texels;
         public float Eyelids, HasLast, Calm, Blur;
         public float Dark, Unused1, Unused2, Unused3;
+        public Vector2 Eyes;
+        public float Dart, Smear;
+        public float Sharp, Scrawl, Rays, Twitch;
+        public float Ring, Thump;
+        public Vector2 Quake;
     }
 
     /// <param name="device">The game's device.</param>
@@ -184,13 +211,14 @@ public sealed unsafe class ScreenRenderer : IDisposable {
     /// <inheritdoc cref="Draw(ID3D11DeviceContext*, ID3D11Texture2D*, ID3D11Texture2D*, Vector2, in LiquidFrame)"/>
     public bool Draw(ID3D11DeviceContext* immediate, ID3D11Texture2D* backbuffer, ID3D11Texture2D* sceneDepth, Vector2 sceneSize, in MoodFrame frame) {
         ObjectDisposedException.ThrowIf(device == null, this);
-        if(!(frame.Drunk > 0f || frame.High > 0f || frame.Eyelids > 0f || frame.Blur > 0f || frame.Dark > 0f)) return false;
+        if(!(frame.Drunk > 0f || frame.High > 0f || frame.Eyelids > 0f || frame.Blur > 0f || frame.Dark > 0f || frame.Wired)) return false;
         if(!Begin(backbuffer, sceneDepth, sceneSize, frame.ViewProjection, frame.Near, out var on)) return false;
         var trails = frame.High > 0.001f && frame.Calm < 1f && FitLast(on.Desc);
         var follows = trails && lastAt is { } before && frame.Time >= before && frame.Time - before < TrailsLast;
         var values = new MoodConstants {
             Drunk = frame.Drunk, High = frame.High, Time = frame.Time, Focus = frame.Focus, Depth = on.Distance, Size = on.Size, Texels = on.Texels,
             Eyelids = frame.Eyelids, HasLast = follows ? 1f : 0f, Calm = frame.Calm, Blur = frame.Blur, Dark = frame.Dark,
+            Eyes = frame.Eyes, Dart = frame.Dart, Smear = frame.Smear, Sharp = frame.Sharp, Scrawl = frame.Scrawl, Rays = frame.Rays, Twitch = frame.Twitch, Ring = frame.Ring, Thump = frame.Thump, Quake = frame.Quake,
         };
         lastAt = null;
         var c = game.Context(immediate);
