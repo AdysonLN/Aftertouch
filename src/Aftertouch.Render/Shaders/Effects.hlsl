@@ -33,7 +33,7 @@ Out EffectVS(Sprite p, uint id : SV_VertexID) {
         world = p.At + Anchor.xyz + side * (c.x * p.Size) - float3(0, 1, 0) * (p.Look.y * (.5 - .5 * c.y));
     }
     // (a torch's: out of its nozzle the way that points, turned to the camera about itself)
-    if (p.Tone.z > 5.5) {
+    if (p.Tone.z > 5.5 && p.Tone.z < 6.5) {
         float ca, sa, ce, se; sincos(p.Look.y, sa, ca); sincos(p.Look.z, se, ce);
         float3 way = float3(ce * sa, se, ce * ca);
         float3 side = normalize(cross(way, cross(Right.xyz, Up.xyz)) + Right.xyz * .001);
@@ -122,8 +122,35 @@ float4 Pour(Out i) {
     colour = lerp(colour, saturate(i.Light * 1.2), shine * .55);
     return float4(colour, saturate(a * .90 * i.Look.x * Behind(i, .004, .35)));
 }
+// A soap bubble: next to nothing in the middle, its rim, the colours of a thin skin that runs down it and swirls - pale where
+// that's thick, none at all where it's nearly gone - and the light from up there in it twice, the second time upside down.
+float4 Bubble(Out i, float pixel) {
+    float s, k; sincos(i.Look.y, s, k);
+    float2 q = (i.Uv - .5) * float2(2, -2), p = float2(q.x * k - q.y * s, q.x * s + q.y * k);   // (its own turn's only for how it's drawn out)
+    float r2 = dot(q, q), t = Anchor.w;
+    float edge = saturate((1 - r2) / max(pixel * 6, .001));
+    float z = sqrt(saturate(1 - r2)), rim = 1 - z;
+    float2 on = p * (.62 + .38 * r2) * .11 + float2(.125 + .02 * sin(t * .31 + i.Look.w), .125 + .02 * cos(t * .23 + i.Look.w * 1.7));
+    float swirl = Atlas.SampleLevel(Smooth, on + .05 * Atlas.SampleLevel(Smooth, on.yx + .013 * t, 3).xx, 2) - .4;
+    float skin = lerp(690, 330, smoothstep(-.9, .9, p.y)) * (1 - .62 * i.Look.z * i.Look.z) + swirl * 420;   // (nanometres)
+    float way = 2 * 1.33 * max(skin, 0) * sqrt(1 - r2 * .565);
+    float3 film = .5 - .5 * cos(way * 6.2832 / float3(640, 535, 450));
+    float back = .045 + .90 * rim * rim * rim;                       // (how much of what's round it comes back off it: more, the flatter)
+    float3 light = saturate(i.Light * 1.25);
+    float3 colour = light * lerp(film * 1.45, 1, .22 + .30 * rim);
+    float a = back * (.35 + .85 * dot(film, .3333)) + .20 * smoothstep(.50, .95, r2) * smoothstep(1, .97, r2);
+    float2 up = p - float2(-.36, .46), low = p - float2(.30, -.44);
+    float pane = smoothstep(.17, .10, abs(up.x + up.y * .35)) * smoothstep(.20, .12, abs(up.y - up.x * .25)), small = smoothstep(.13, .05, length(low * float2(1, 1.5)));
+    float glint = saturate(pane * .80 + small * .40);
+    colour = lerp(colour, saturate(light * 1.5), glint);
+    a = max(a, glint * .72);
+    a *= 1 + 2 * saturate(pixel * 14 - .25);                         // (a small one far off: only its rim's left of it, so more of that)
+    return float4(saturate(colour), saturate(a) * edge * saturate(i.Look.x) * Behind(i, i.Reach, .5));
+}
 float4 EffectPS(Out i) : SV_Target {
+    float pixel = length(float2(ddx(i.Uv.x), ddy(i.Uv.x)));   // (one, in the picture's own measure. Not in there: it isn't to be had behind an if)
     if (i.Kind > .5) {
+        if (i.Kind > 6.5) { float4 f = Bubble(i, pixel); if (f.a < .004) discard; return f; }
         if (i.Kind < 1.5) { float4 f = Flame(i); if (f.a < .003) discard; return f; }
         if (i.Kind > 3.5 && i.Kind < 4.5) { float4 f = Pour(i); if (f.a < .01) discard; return f; }
         if (i.Kind > 5.5) { float4 f = Jet(i); if (f.a < .003) discard; return f; }
