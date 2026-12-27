@@ -94,7 +94,7 @@ Out FireVS(uint id : SV_VertexID, uint spark : SV_InstanceID) {
         static const float2 corners[6] = { float2(-1,-1), float2(1,-1), float2(-1,1), float2(-1,1), float2(1,-1), float2(1,1) };
         float2 c = corners[id];
         float4 mid = mul(float4(here + Anchor.xyz, 1), ViewProjection);
-        if (mid.w < .05) return o;
+        if (mid.w < .012) return o;
         float pixel = mid.w * Eye.w, r = wide * Ends.z * (1 + pop * 1.5), shown = max(r, pixel * 1.6);
         float3 look = normalize(Eye.xyz - here), right = Across(look), up = cross(look, right);
         o.Pos = mul(float4(here + Anchor.xyz + (right * c.x + up * c.y) * shown, 1), ViewProjection);
@@ -112,7 +112,7 @@ Out FireVS(uint id : SV_VertexID, uint spark : SV_InstanceID) {
     float3 was = Been(speed, from, then);
     float3 next = Been(speed, from, max(0, then - .02));
     float4 mid2 = mul(float4(was + Anchor.xyz, 1), ViewProjection);
-    if (mid2.w < .05) return o;
+    if (mid2.w < .012) return o;
     float pixel2 = mid2.w * Eye.w, thin = wide * (1 - .55 * along), drawn = max(thin, pixel2 * .75);
     float3 way = was - next, look2 = Eye.xyz - was;
     float3 off = cross(way, look2); off = dot(off, off) > 1e-14 ? normalize(off) : float3(0, 0, 0);
@@ -146,7 +146,7 @@ float4 FirePS(Out i) : SV_Target {
         // (a tail of embers: it glitters)
         if (Ends.y > 0) { float cell = floor(i.Uv.y * 14 + i.Own * 31); float g = frac(sin(cell * 91.7 + floor(Anchor.w * 18) * 7.3 + i.Own * 57) * 4375.5); bright *= lerp(1, step(.55, g) * 2.3, Ends.y); }
     }
-    bright *= Behind(i.Pos, i.Far, .15);
+    bright *= Behind(i.Pos, i.Far, min(.15, i.Far * .4));
     if (bright < .003) discard;
     float3 colour = lerp(i.Tone.rgb, 1, saturate(heart * min(1, i.Tone.w))) * bright;
     return float4(colour, 0);
@@ -166,7 +166,7 @@ Out FireGlowVS(uint id : SV_VertexID) {
 float4 FireGlowPS(Out i) : SV_Target {
     float r = length(i.Uv);
     if (r > 1) discard;
-    float a = pow(1 - r, 2.6) * i.Tone.w * Behind(i.Pos, i.Far, max(Life.w * .6, .05));
+    float a = pow(1 - r, 2.6) * i.Tone.w * Behind(i.Pos, i.Far, max(Life.w * .6, min(.05, i.Far * .3)));
     return float4(i.Tone.rgb * a, 0);
 }
 
