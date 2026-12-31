@@ -88,8 +88,8 @@ public readonly struct MoodFrame {
 }
 
 /// <summary>
-/// Draws what's made of the finished scene itself: see-through liquid that bends what's behind it, and a drunk or dizzy look over
-/// the whole screen. Before the game's own windows, so those stay sharp.
+/// Draws what's made of the finished scene itself: see-through liquid that bends what's behind it, what's seen from under water or
+/// through steam, and a drunk or dizzy look over the whole screen. Before the game's own windows, so those stay sharp.
 /// <para>As with <see cref="OverlayRenderer"/>: make it on a worker thread, and never run its Draw methods,
 /// <see cref="ReleaseTargets"/> and <see cref="Dispose"/> at the same time as each other.</para>
 /// </summary>
@@ -98,10 +98,10 @@ public sealed unsafe class ScreenRenderer : IDisposable {
     private ID3D11Device* device;
     private GameViews game;
     private PictureCopy picture;
-    private ID3D11VertexShader* liquidVs, moodVs;
-    private ID3D11PixelShader* liquidPs, moodPs;
+    private ID3D11VertexShader* liquidVs, moodVs, roomVs;
+    private ID3D11PixelShader* liquidPs, moodPs, roomPs;
     private ID3D11InputLayout* layout;
-    private ID3D11Buffer* pieces, liquidConstants, moodConstants;
+    private ID3D11Buffer* pieces, liquidConstants, moodConstants, roomConstants;
     private ID3D11ShaderResourceView* noise, last;
     private ID3D11Texture2D* lastTexture;
     private (uint Width, uint Height, DXGI_FORMAT Format) lastOf;
@@ -147,6 +147,8 @@ public sealed unsafe class ScreenRenderer : IDisposable {
             liquidPs = D3D.PixelShader(device, "LiquidPS");
             moodVs = D3D.VertexShader(device, "MoodVS", out _);
             moodPs = D3D.PixelShader(device, "MoodPS");
+            // (compiled later than the others: without them everything else still draws)
+            if(D3D.Has("RoomVS") && D3D.Has("RoomPS")) { roomVs = D3D.VertexShader(device, "RoomVS", out _); roomPs = D3D.PixelShader(device, "RoomPS"); }
             sampler = D3D.LinearSampler(device);
             raster = D3D.BothSides(device);
             alpha = D3D.AlphaBlend(device);
@@ -154,6 +156,7 @@ public sealed unsafe class ScreenRenderer : IDisposable {
             noDepth = D3D.DepthState(device, false, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_ALWAYS);
             liquidConstants = D3D.Constants(device, sizeof(LiquidConstants));
             moodConstants = D3D.Constants(device, sizeof(MoodConstants));
+            roomConstants = D3D.Constants(device, sizeof(RoomConstants));
             pieces = D3D.Instances(device, capacity, sizeof(LiquidPiece));
             MakeNoise();
             Rehearse();
@@ -235,6 +238,27 @@ public sealed unsafe class ScreenRenderer : IDisposable {
                 picture.TakeHalf(context, backbuffer, lastTexture);
                 lastAt = frame.Time;
             }
+        } finally {
+            saved.Restore(c);
+            textures.Restore(c);
+        }
+        return true;
+    }
+
+    /// <summary>Draws the screen as it's seen from under water, through steam, down into a pool that looks deeper than it is. Before the
+    /// mood: somebody drunk sways under water too.</summary>
+    /// <inheritdoc cref="Draw(ID3D11DeviceContext*, ID3D11Texture2D*, ID3D11Texture2D*, Vector2, in LiquidFrame)"/>
+    public bool Draw(ID3D11DeviceContext* immediate, ID3D11Texture2D* backbuffer, ID3D11Texture2D* sceneDepth, Vector2 sceneSize, in RoomFrame frame) {
+        ObjectDisposedException.ThrowIf(device == null, this);
+        if(roomVs == null || roomPs == null || !Begin(backbuffer, sceneDepth, sceneSize, frame.ViewProjection, frame.At, out var on) || !RoomConstants.TryMake(frame, on.Distance, on.Size, on.Texels, out var values)) return false;
+        var c = game.Context(immediate);
+        SavedState.Take(c, out var saved);
+        var textures = SavedTextures.Take(c);
+        try {
+            saved.ClearInterfering(c);
+            var context = (ID3D11DeviceContext*)c;
+            D3D.Write(context, roomConstants, &values, sizeof(RoomConstants));
+            Record(context, backbuffer, on, replace, roomConstants, roomVs, roomPs, null, 0);
         } finally {
             saved.Restore(c);
             textures.Restore(c);
@@ -360,6 +384,7 @@ public sealed unsafe class ScreenRenderer : IDisposable {
             for(var i = 0; i < 2; i++) {
                 Draw(context, screen, depth, Vector2.Zero, new LiquidFrame { Pieces = new ReadOnlySpan<LiquidPiece>(in one), Anchor = Vector3.Zero, ViewProjection = view, Time = i });
                 Draw(context, screen, depth, Vector2.Zero, new MoodFrame { Drunk = 0.5f, High = 0.5f, Time = 0.1f * i, Focus = 5f, Near = Vector3.Zero, ViewProjection = view });
+                Draw(context, screen, depth, Vector2.Zero, new RoomFrame { ViewProjection = view, Eye = new Vector3(0, 0, 5), At = Vector3.Zero, Turn = Quaternion.Identity, Scale = 1, Steams = i > 0, Shape = new(2, 2, 1, 0), Level = new(1, 0, 0, 2), Colour = new(0.2f, 0.5f, 0.7f, 0.5f), Drops = 0.5f, Time = i });
             }
         } finally {
             ReleaseTargets();
@@ -380,8 +405,8 @@ public sealed unsafe class ScreenRenderer : IDisposable {
         picture.Release();
         ReleaseLast();
         D3D.Release(ref noise); D3D.Release(ref sampler); D3D.Release(ref noDepth); D3D.Release(ref alpha); D3D.Release(ref replace); D3D.Release(ref raster);
-        D3D.Release(ref liquidConstants); D3D.Release(ref moodConstants); D3D.Release(ref pieces); D3D.Release(ref layout);
-        D3D.Release(ref liquidPs); D3D.Release(ref liquidVs); D3D.Release(ref moodPs); D3D.Release(ref moodVs);
+        D3D.Release(ref liquidConstants); D3D.Release(ref moodConstants); D3D.Release(ref roomConstants); D3D.Release(ref pieces); D3D.Release(ref layout);
+        D3D.Release(ref liquidPs); D3D.Release(ref liquidVs); D3D.Release(ref moodPs); D3D.Release(ref moodVs); D3D.Release(ref roomPs); D3D.Release(ref roomVs);
         D3D.Release(ref device);
     }
 }

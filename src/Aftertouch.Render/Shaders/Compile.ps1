@@ -1,6 +1,6 @@
 # Run after editing any of the .hlsl files. Commit the outputs so builds also work without a shader compiler.
 # Uses the compiler Windows comes with (d3dcompiler_47.dll) - no Windows SDK needed.
-param([string[]]$Entries = @('SkinVS', 'MeshPS', 'CompositeVS', 'CompositePS', 'EffectVS', 'EffectPS', 'LiquidVS', 'LiquidPS', 'MoodVS', 'MoodPS', 'ProbeVS', 'ProbePS', 'FireVS', 'FirePS', 'FireGlowVS', 'FireGlowPS', 'FireLightVS', 'FireLightPS'))
+param([string[]]$Entries = @('SkinVS', 'MeshPS', 'CompositeVS', 'CompositePS', 'EffectVS', 'EffectPS', 'LiquidVS', 'LiquidPS', 'MoodVS', 'MoodPS', 'RoomVS', 'RoomPS', 'ProbeVS', 'ProbePS', 'FireVS', 'FirePS', 'FireGlowVS', 'FireGlowPS', 'FireLightVS', 'FireLightPS'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -23,7 +23,7 @@ public static class ShaderCompiler {
 }
 '@
 foreach ($entry in $Entries) {
-    $file = switch -Wildcard ($entry) { 'Effect*' { 'Effects' } 'Liquid*' { 'Liquid' } 'Mood*' { 'Mood' } 'Probe*' { 'Probe' } 'Fire*' { 'Fire' } default { 'SkinnedOverlay' } }
+    $file = switch -Wildcard ($entry) { 'Effect*' { 'Effects' } 'Liquid*' { 'Liquid' } 'Mood*' { 'Mood' } 'Room*' { 'Room' } 'Probe*' { 'Probe' } 'Fire*' { 'Fire' } default { 'SkinnedOverlay' } }
     $source = [IO.File]::ReadAllText("$PSScriptRoot\$file.hlsl")
     $target = if ($entry.EndsWith('VS')) { 'vs_5_0' } else { 'ps_5_0' }
     [IO.File]::WriteAllBytes("$PSScriptRoot\$entry.cso", [ShaderCompiler]::Compile($source, $entry, $target))
