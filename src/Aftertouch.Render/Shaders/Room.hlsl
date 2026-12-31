@@ -88,9 +88,8 @@ float3 Under(float2 uv, float aspect, float3 eye, float3 d, float reach, float t
     float3 own = Colour.rgb;
     // (how light it is down there: as light as what's round it, and as its lamps)
     float3 day = (Picture(float2(.5, .22), 7) + Picture(float2(.5, .75), 7) + Picture(float2(.15, .5), 7) + Picture(float2(.85, .5), 7)) * .25; float3 light = (.34 + .66 * day / max(Grey(day), .02)) * (Grey(day) * 1.15 + .03) + Lamp.rgb * Lamp.w * .55;
-    // (the foam in a tub hangs a finger deep into it: that's its surface too)
-    float skim = Shape.w > 0 ? .036 / per : 0; float len = min(reach, up); float3 c;
-    if (up - skim / max(d.z, 1e-3) < reach) {
+    float len = min(reach, up); float3 c;
+    if (up < reach) {
         // its surface from below: straight up the room over it, bent; further off a mirror of the water
         float3 at = eye + d * up; float2 s = Slope(at.xy, t) * (.8 + .4 * calm); float3 n = normalize(float3(-s.x, -s.y, 1)); float k = dot(d, n);
         float window = smoothstep(.60, .74, k); float3 out_ = Picture(saturate(uv + wob * 1.6 + s * .055 * float2(1, -1)), 1 + 2.2 * (1 - window)) * 1.05;
@@ -114,6 +113,26 @@ float3 Under(float2 uv, float aspect, float3 eye, float3 d, float reach, float t
     }
     // (closer in, the sides a little darker: a mask's edge)
     float2 e = (uv - .5) * float2(aspect, 1); return c * (1 - .28 * smoothstep(.35, 1.0, length(e)));
+}
+
+// ---- its surface, looked down on: the model of it is clear glass, there's nothing to see of that from above. metres: what a depth in the picture is that way
+float Ripples(float2 m, float t) {                 // (metres: long soft ones, short ones across them)
+    float2 q = float2(m.x * .82 + m.y * .57, m.y * .82 - m.x * .57);
+    return Bumps(m * float2(.24, .40) + float2(t * .020, t * .034)) * .62 + Bumps(q * float2(.52, .36) + float2(-t * .040, t * .022)) * .34 + Bumps(m * 1.15 + float2(t * .060, -t * .052)) * .10;
+}
+float3 Above(float3 c, float2 uv, float aspect, float3 eye, float3 d, float in_, float metres, float t) {
+    float per = Ahead.w, dist = in_ * per, calm = 1 - .7 * Look.w; float2 p = eye.xy + d.xy * in_, m = p * per; float fades = smoothstep(26, 9, dist);
+    const float e = .035; float h = Ripples(m, t); float2 s = (float2(Ripples(m + float2(e, 0), t), Ripples(m + float2(0, e), t)) - h) / e * .22 * (1 + 1.3 * Level.z) * calm + Slope(p, t) * 1.2;
+    // what's under it, bent. (Not what stands before it: that isn't in the water)
+    float2 to = uv + s * float2(1 / aspect, 1) * .050 / max(dist, .8) * fades; if (Far(to) * metres < in_) to = uv; c = Picture(to, 0);
+    float light = Grey(Picture(uv, 5)) * 1.15 + .035; float3 own = Colour.rgb; float3 pale = lerp(own, float3(1, 1, 1), .72) * light;
+    // a little of its own colour over it, darker and lighter with the swell; light that gathers in lines; the sky in it
+    float lean = dot(s, float2(.80, .60)); lean = lean / (1 + abs(lean) * 1.6);
+    c = lerp(c, own * light * 1.15, .16); c *= 1 + lean * .62 * fades; c += pale * saturate(lean) * .24 * fades;
+    c += pale * Net(m * .55 + s * .12, t * 1.3) * .22 * fades;
+    float3 n = normalize(float3(-s * .80, 1)); float shine = pow(saturate(dot(n, normalize(normalize(float3(.30, .22, .93)) - d))), 700); c += (pale + Lamp.rgb * Lamp.w * .10) * shine * .60 * fades;
+    // (where it meets its side)
+    float side = -Off(p) * per; return c + pale * .30 * smoothstep(.045, .010, side) * fades;
 }
 
 // ---- the floor of a pool that looks deeper than it is: what's seen through where its floor lies
@@ -172,6 +191,7 @@ float3 RoomLook(float2 uv, float aspect) {
                 float3 day = Picture(uv, 4); float3 seen = Through(c, (far - in2) * Ahead.w * .8, Colour.rgb, float3(1, 1, 1) * Grey(day)); c = lerp(seen, Deeper(uv, eye, d, far, t, Picture(uv, 3)), max(low, side));
             }
         }
+        if (d.z < -.02 && eye.z > Level.x) { float in3 = (Level.x - eye.z) / d.z; if (in3 < far + .02 / Ahead.w && Off(eye.xy + d.xy * in3) < 0) c = Above(c, uv, aspect, eye, d, in3, far / max(Far(uv), 1e-4), t); }
         if (Look.z > .01) c = Glass(c, uv, aspect, Look.z, t);
     }
     // where the water stands on the glass: a dark line, a bright one over it
