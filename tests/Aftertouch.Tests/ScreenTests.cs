@@ -36,6 +36,32 @@ public sealed unsafe class ScreenRendererTests {
         fixed(uint* data = pixels) world.Context->UpdateSubresource((ID3D11Resource*)world.Backbuffer, 0, &box, data, (uint)(to - from) * 4, 0);
     }
 
+    /// <summary>In a pool that stands round the camera, its water so far over the lens; or looked down into from over it.</summary>
+    private static RoomFrame Pool(World world, float over, float looks = 0f, Vector3? eye = null) => new() {
+        ViewProjection = world.ViewProjection, Eye = eye ?? world.Camera, At = world.Camera - Vector3.UnitY * (1.09f - over), Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = 1,
+        Shape = new(3.03f, 1.73f, 1.7f, 0), Level = new(1.09f, .03f, .1f, looks), Colour = new(.20f, .55f, .75f, .55f), Time = 7,
+    };
+    private static void Kept(World world, string name) { if(Environment.GetEnvironmentVariable("AFTERTOUCH_PICTURES") is { Length: > 0 } folder) System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder, name + ".rgba"), world.Pixels()); }
+
+    [Fact]
+    public void A_camera_under_water_sees_it() {
+        using var world = Make();
+        using var renderer = new ScreenRenderer(world.Device, 4);
+        int Seen(string name, RoomFrame frame) {
+            Scene(world, 1.2f);
+            var was = world.Pixels();
+            renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, frame);
+            Kept(world, name);
+            return Different(was, world.Pixels());
+        }
+        var all = Width * Height;
+        Assert.True(Seen("under", Pool(world, .45f)) > .95f * all);
+        Assert.True(Seen("half", Pool(world, 0f)) is var half && half > .2f * all, $"{half}");
+        // (from over it: nothing. Told no place for the camera: nothing either, it was so whenever that stood still)
+        Assert.Equal(0, Seen("over", Pool(world, -.6f)));
+        Assert.Equal(0, Seen("nowhere", Pool(world, .45f, eye: Vector3.Zero)));
+    }
+
     private static int Different(byte[] a, byte[] b) {
         ReadOnlySpan<uint> x = MemoryMarshal.Cast<byte, uint>(a), y = MemoryMarshal.Cast<byte, uint>(b);
         var n = 0;
