@@ -90,11 +90,11 @@ float3 Under(float2 uv, float aspect, float3 eye, float3 d, float reach, float t
     float3 day = (Picture(float2(.5, .22), 7) + Picture(float2(.5, .75), 7) + Picture(float2(.15, .5), 7) + Picture(float2(.85, .5), 7)) * .25; float3 light = (.34 + .66 * day / max(Grey(day), .02)) * (Grey(day) * 1.15 + .03) + Lamp.rgb * Lamp.w * .55;
     float len = min(reach, up); float3 c;
     if (up < reach) {
-        // its surface from below: straight up the room over it, bent; further off a mirror of the water
+        // its surface from below: the room over it, bent by the waves; the flatter it's looked at, the more of the water's own light lies on it. (Real water is all mirror there: like a lid on it)
         float3 at = eye + d * up; float2 s = Slope(at.xy, t) * (.8 + .4 * calm); float3 n = normalize(float3(-s.x, -s.y, 1)); float k = dot(d, n);
-        float window = smoothstep(.60, .74, k); float3 out_ = Picture(saturate(uv + wob * 1.6 + s * .055 * float2(1, -1)), 1 + 2.2 * (1 - window)) * 1.05;
+        float window = lerp(.62, .97, smoothstep(.04, .55, k)); float3 out_ = Picture(saturate(uv + wob * 1.3 + s * .050 * float2(1, -1)), .3 + 1.6 * (1 - window)) * 1.05;
         float3 mirror = own * light * (.42 + .42 * Bumps(at.xy * .55 + s * 2.2)) + light * own * Net(at.xy * 1.5, t * 1.4) * .28;
-        c = lerp(mirror, out_, window) + light * (.65 * own + .35) * pow(saturate(1 - abs(k - .67) * 7), 2) * (.35 + .65 * Bumps(at.xy * 1.3 + t * .05));
+        c = lerp(mirror, out_, window) + light * (.65 * own + .35) * pow(saturate(1 - abs(k - .67) * 7), 2) * .35 * (.35 + .65 * Bumps(at.xy * 1.3 + t * .05));
     } else {
         c = Picture(saturate(uv + wob), .6);
         // (light lying on what's there, let through by the waves)

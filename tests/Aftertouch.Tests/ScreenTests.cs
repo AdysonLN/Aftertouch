@@ -64,6 +64,23 @@ public sealed unsafe class ScreenRendererTests {
         Assert.Equal(0, Different(before, world.Pixels()));
     }
 
+    /// <summary>From below its surface isn't a lid: what's over it is seen through it, looked at flat as well.</summary>
+    [Fact]
+    public void The_room_is_seen_from_under_water() {
+        using var world = Make();
+        using var renderer = new ScreenRenderer(world.Device, 4);
+        var at = new Vector3(100, 5, -50); var projection = Matrix4x4.CreatePerspectiveFieldOfView(0.8f, Width / (float)Height, 0.1f, 1000f); (projection.M33, projection.M43) = (0.1f / 999.9f, 100f / 999.9f);
+        foreach(var (name, rise) in new[] { ("up_flat", .9f), ("up_steep", 2.6f) }) {
+            // (the left half dark, the right half light)
+            world.GameBefore(projection.M43 / 9f - projection.M33); var halves = new uint[Width * Height]; for(var i = 0; i < halves.Length; i++) halves[i] = i % Width < Width / 2 ? 0xFF202020u : 0xFFC0C0C0u;
+            var box = new D3D11_BOX(0, 0, 0, Width, Height, 1); fixed(uint* data = halves) world.Context->UpdateSubresource((ID3D11Resource*)world.Backbuffer, 0, &box, data, Width * 4, 0);
+            var eye = at + new Vector3(0, .5f, -1.2f); renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, new RoomFrame { ViewProjection = Matrix4x4.CreateLookAt(eye, eye + new Vector3(0, rise, 2), Vector3.UnitY) * projection, Eye = eye, At = at, Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = 1,
+                Shape = new(3.03f, 1.73f, 1.7f, 0), Level = new(1.09f, .03f, .1f, 0), Colour = new(.18f, .62f, .82f, .55f), Time = 7 });
+            Kept(world, name); var seen = world.Pixels(); float Light(int from) { var sum = 0f; for(var y = 10; y < Height / 3; y++) for(var x = from; x < from + Width / 4; x++) { var i = (y * Width + x) * 4; sum += seen[i] + seen[i + 1] + seen[i + 2]; } return sum / (3 * (Height / 3 - 10) * (Width / 4)); }
+            float dark = Light(Width / 8), light = Light(Width * 5 / 8); Assert.True(light - dark > 40, $"{name}: a lid, {dark} {light}");
+        }
+    }
+
     [Fact]
     public void A_camera_under_water_sees_it() {
         using var world = Make();
