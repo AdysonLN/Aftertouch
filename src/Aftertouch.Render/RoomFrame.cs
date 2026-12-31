@@ -19,7 +19,7 @@ public readonly struct RoomFrame {
     public bool Steams { get; init; }
     /// <summary>Water: half how long, half how wide, how round its corners are, and how square it is if it's no rectangle (0: it is one). A room: how wide (half), how long (half), how high its middle, its floor.</summary>
     public required Vector4 Shape { get; init; }
-    /// <summary>Water: how high it stands, its floor, how stirred it is (0 to 1), how deep it's to look (metres; 0: as deep as it is). A room: how far back its stones are, how much rises off them (0 to 1).</summary>
+    /// <summary>Water: how high it stands, its floor, how stirred it is (0 to 1), nothing. A room: how far back its stones are, how much rises off them (0 to 1).</summary>
     public required Vector4 Level { get; init; }
     /// <summary>The water's colour, the steam's. W: how much of it, 0 to 1.</summary>
     public required Vector4 Colour { get; init; }

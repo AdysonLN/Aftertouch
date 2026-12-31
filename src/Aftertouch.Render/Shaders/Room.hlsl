@@ -1,4 +1,4 @@
-// What's seen from inside something: with your head under water, or in a room full of steam; how deep a pool looks that's none too deep. One triangle over
+// What's seen from inside something: with your head under water, or in a room full of steam; its water looked down on. One triangle over
 // the finished scene, before the game's own windows. ScreenRenderer.
 // Run Compile.ps1 after editing.
 cbuffer Room : register(b0) {
@@ -8,7 +8,7 @@ cbuffer Room : register(b0) {
     float4 AcrossX, AcrossY, AcrossZ;              // (the world, from the camera, to its own: x along, y across, z up)
     float4 Ahead;                                  // (which way the camera looks; metres to one of its own)
     float4 Shape;                                  // (water: half long, half wide, how round its corners, how square - 0: by the corners. A barrel of a room: how wide, half how long, how high its middle, its floor)
-    float4 Level;                                  // (how high the water, its floor, how stirred, how deep it's to look)
+    float4 Level;                                  // (how high the water, its floor, how stirred)
     float4 Colour;                                 // (the water's, the steam's; how much of it)
     float4 Lamp;                                   // (light in it: what colour, how much)
     float4 Look;                                   // (seconds; which: 0 water, 1 a room; drops on the glass, 0 to 1; how much of the moving about is left out)
@@ -135,27 +135,6 @@ float3 Above(float3 c, float2 uv, float aspect, float3 eye, float3 d, float in_,
     float side = -Off(p) * per; return c + pale * .30 * smoothstep(.045, .010, side) * fades;
 }
 
-// ---- the floor of a pool that looks deeper than it is: what's seen through where its floor lies
-float3 Deeper(float2 uv, float3 eye, float3 d, float reach, float t, float3 floor_) {
-    float per = Ahead.w, deep = -(Level.w - Level.x * per) / per; float in_ = (Level.x - eye.z) / min(d.z, -1e-4);
-    float3 p = eye + d * max(in_, 0); float2 s = Slope(p.xy, t);
-    // (bent as it goes in, by the waves too)
-    float3 n = normalize(float3(-s.x * 1.6, -s.y * 1.6, 1)); float k = dot(d, n); float3 q = d / 1.33 + n * (-k / 1.33 - sqrt(max(1 - (1 - k * k) / 1.77, 0))); q = normalize(lerp(d, q, .55));
-    // to its side, step by step, or to its floor
-    float down = (p.z - deep) / max(-q.z, 1e-4), far = 0, flat_ = max(length(q.xy), 1e-4);
-    [unroll] for (int i = 0; i < 12; i++) { float off = -Off(p.xy + q.xy * far); far += max(off, 0) / flat_; if (far > down) break; }
-    bool wall = far < down; float len = min(far, down); float3 at = p + q * len; float3 own = Colour.rgb;
-    // (how light it's meant to be: as light as its floor is where it really lies)
-    float light = max(Grey(floor_) * 1.5, .02);
-    float2 tile = wall ? float2(abs(at.x) * step(Shape.y * abs(at.x), Shape.x * abs(at.y)) + abs(at.y) * step(Shape.x * abs(at.y), Shape.y * abs(at.x)), at.z) : at.xy; tile *= per / .30; float2 g = abs(frac(tile) - .5); float line_ = smoothstep(.5 - .035, .5 - .012, max(g.x, g.y)) * saturate(1.6 - (in_ + len) * per * .11);
-    float3 c = lerp(float3(.86, .93, .95), own, .28) * light * (wall ? .80 : 1) * (1 - .30 * line_) * (.93 + .07 * Bumps(floor(tile) * .37));
-    float depth = (Level.x - at.z) * per; c *= 1 + (wall ? .5 : .95) * Net(at.xy * per * .42 + at.z * .3, t) * exp(-depth * .22);
-    c += Lamp.rgb * Lamp.w * light * 1.3 * exp(-abs(at.z - Level.y) * per * .9) * (wall ? 1 : .4);
-    c = Through(c, len * per, own, float3(light, light, light) * .75 + Lamp.rgb * Lamp.w * .25);
-    // the light on its surface stays: what's brighter there than all round it
-    float3 near = Picture(uv, 0) - Picture(uv, 3.5); return c + max(near, float3(0, 0, 0)) * 1.1;
-}
-
 // ---- a barrel with steam in it
 float3 Steam(float3 c, float2 uv, float aspect, float3 eye, float3 d, float reach, float t) {
     float per = Ahead.w; float3 o = eye - float3(0, 0, Shape.z); float a = d.x * d.x + d.z * d.z, b = o.x * d.x + o.z * d.z, r = Shape.x, k = b * b - a * (dot(o.xz, o.xz) - r * r); if (k <= 0) return c;
@@ -183,14 +162,6 @@ float3 RoomLook(float2 uv, float aspect) {
     float3 lens = eye + d * (.11 / Ahead.w); float line_ = lens.z - Level.x - Waves(lens.xy, t); bool in_ = Off(lens.xy) < .02;
     if (in_ && line_ < 0) { c = Under(uv, aspect, eye, d, far, t); }
     else {
-        if (Level.w > 0 && d.z < 0 && eye.z > Level.x) {
-            float3 at = eye + d * far; float in2 = (Level.x - eye.z) / d.z; float3 p = eye + d * in2;
-            if (in2 < far && Off(at.xy) < .06 && Off(p.xy) < 0) {
-                // (its own floor, and the foot of its side: another's looked for further down. What's in the water before that: seen through so much of it)
-                float low = smoothstep(Level.y + .16 / Ahead.w, Level.y + .05 / Ahead.w, at.z); float side = smoothstep(-.07, -.02, Off(at.xy)) * smoothstep(Level.x - .02, Level.x - .12, at.z);
-                float3 day = Picture(uv, 4); float3 seen = Through(c, (far - in2) * Ahead.w * .8, Colour.rgb, float3(1, 1, 1) * Grey(day)); c = lerp(seen, Deeper(uv, eye, d, far, t, Picture(uv, 3)), max(low, side));
-            }
-        }
         if (d.z < -.02 && eye.z > Level.x) { float in3 = (Level.x - eye.z) / d.z; if (in3 < far + .02 / Ahead.w && Off(eye.xy + d.xy * in3) < 0) c = Above(c, uv, aspect, eye, d, in3, far / max(Far(uv), 1e-4), t); }
         if (Look.z > .01) c = Glass(c, uv, aspect, Look.z, t);
     }
