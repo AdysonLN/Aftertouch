@@ -62,6 +62,7 @@ public sealed unsafe class EffectRendererTests {
     [InlineData(EffectKind.Pour, 2f)]
     [InlineData(EffectKind.Drop, 2f)]
     [InlineData(EffectKind.Jet, 2f)]
+    [InlineData(EffectKind.Bubble, 2f)]
     public void Each_kind_is_seen_and_hidden_by_what_is_in_front(EffectKind kind, float distance) {
         using var world = new World(true, distance, 640, 360);
         using var renderer = Make(world);
@@ -107,6 +108,7 @@ public sealed unsafe class EffectRendererTests {
     [InlineData(EffectKind.Smoke, true)]
     [InlineData(EffectKind.Pour, true)]
     [InlineData(EffectKind.Drop, true)]
+    [InlineData(EffectKind.Bubble, true)]
     [InlineData(EffectKind.Flame, false)]
     [InlineData(EffectKind.Jet, false)]
     [InlineData(EffectKind.Glow, false)]

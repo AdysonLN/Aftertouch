@@ -245,7 +245,7 @@ public sealed unsafe class ScreenRenderer : IDisposable {
         return true;
     }
 
-    /// <summary>Draws the screen as it's seen from under water, through steam, down into a pool that looks deeper than it is. Before the
+    /// <summary>Draws the screen as it's seen from under water, through steam, or with a pool's water looked down on. Before the
     /// mood: somebody drunk sways under water too.</summary>
     /// <inheritdoc cref="Draw(ID3D11DeviceContext*, ID3D11Texture2D*, ID3D11Texture2D*, Vector2, in LiquidFrame)"/>
     public bool Draw(ID3D11DeviceContext* immediate, ID3D11Texture2D* backbuffer, ID3D11Texture2D* sceneDepth, Vector2 sceneSize, in RoomFrame frame) {

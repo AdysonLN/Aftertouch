@@ -24,8 +24,9 @@ It covers three things: reusing memory, spreading work over frames, and drawing 
 | Type | For |
 |---|---|
 | `OverlayRenderer` | Draws a skinned, see-through mesh into the finished scene, hidden by what's in front of it |
-| `EffectRenderer` | Draws smoke, small flames, sparks and poured liquid into the finished scene, in one draw |
-| `ScreenRenderer` | Draws see-through liquid that bends what's behind it, and a drunk or dizzy look over the whole screen |
+| `EffectRenderer` | Draws smoke, small flames, sparks, soap bubbles and poured liquid into the finished scene, in one draw |
+| `FireRenderer` | Draws fireworks: thousands of sparks worked out on the graphics card, and their light on what's near |
+| `ScreenRenderer` | Draws see-through liquid that bends what's behind it, the view under water or through steam, and a drunk, wired or fainting look over the whole screen |
 | `DepthProbe` | Tells where in the world the scene is under a place on the screen, whether it has collision or not |
 | `SkinnedMesh` | A mesh kept on the graphics card, so each pose only sends its bones |
 | `ScenePasses` | Finds the moment in a frame after the scene and before the game's UI |
@@ -110,9 +111,24 @@ effects.Draw(context, backbuffer, sceneDepth, sceneSize, new EffectFrame {
 
 - Making and moving the sprites is up to the plugin: the renderer only draws where they are now.
 - What costs is how much of the screen they cover, not how many there are. `Capacity` doesn't limit that: make smoke smaller, or leave some out, as it gets close to the camera.
-- Smoke, pours and drops need a copy of the screen, made once for all of them. A frame with only flames, glow and sparks goes without.
+- Smoke, bubbles, pours and drops need a copy of the screen, made once for all of them. A frame with only flames, glow and sparks goes without.
 - Bring your own smoke pictures: sixteen of them, four by four, one byte for each pixel, with the smaller sizes after it.
 - Take `ViewProjection` from the same frame as the sprites' places, or they trail behind when the camera or the character moves.
+
+### Fireworks
+
+`FireRenderer` works like `EffectRenderer`, and needs no pictures:
+
+```csharp
+fire.Draw(context, backbuffer, sceneDepth, sceneSize, new FireFrame {
+    Bursts = bursts.AsSpan(0, count), Glares = glares, Forms = forms,
+    Anchor = anchor, ViewProjection = viewProjection, Time = seconds,
+});
+```
+
+- A `FireBurst` is a whole burst, stream or comet. Only its `Age` changes from frame to frame: the card works out every spark from that.
+- `Glares` light up what stands near. That needs the scene's depth, and at least one burst in the frame.
+- A `Shape` burst makes a picture out of the places in `Forms`. Keep the same array for as long as the picture's the same: it's sent to the card once.
 
 ### See-through liquid, and a drunk screen
 
@@ -133,8 +149,18 @@ screen.Draw(context, backbuffer, sceneDepth, sceneSize, new MoodFrame {
 - Draw the mood last: everything drawn before it sways with it.
 - The mouse has to go where the picture went. Send its place on the screen through `MoodFrame.Source` before looking for what's under it.
 - `MoodFrame.Calm` leaves out the moving about, for those it makes sick. Give players that choice.
+- `Blur` and `Dark` are for somebody fainting. `Sharp`, `Dart`, `Thump`, `Rays`, `Scrawl`, `Twitch` and `Quake` are for too much coffee. Each works by itself.
+- `Calm` doesn't hold back `Dart`, `Thump`, `Rays`, `Twitch` and `Quake`. Leave those out yourself for a player who asked for calm.
 - Each draw copies the screen once. The mood does so twice while there are trails.
 - `EffectRenderer`'s pours are simpler and cheaper. They're enough further off.
+
+### Under water, and in steam
+
+`ScreenRenderer` has a third `Draw`, with a `RoomFrame`: the screen as it's seen from under a pool's water, down onto it, or through a room full of steam.
+
+- Draw it before the mood, so that a drunk player sways under water too.
+- Give it the camera's place in `Eye`. It decides whether that's under water, over it, or half and half.
+- It copies the screen and draws all of it, even with no water in sight. Leave it out when the pool's far off.
 
 ### What's under the mouse
 
@@ -158,15 +184,27 @@ dotnet test
 .\bench\Run.ps1
 ```
 
+Turn on the pre-commit hook, once for each clone:
+
+```
+git config core.hooksPath .githooks
+```
+
+It builds and tests exactly what's being committed, in about half a minute, and checks that the compiled shaders are those of their sources. A commit that only touches documents goes straight through.
+
+`PerformanceTests` is part of that. It measures each renderer against a shader that always does the same work, so its limits hold on any computer, and fails when one costs about half as much again as it did. If something is meant to cost more, change its limit there in the same commit. Leave these tests out with `dotnet test --filter "Category!=Speed"`.
+
 The renderer's tests run on WARP, Windows' software Direct3D. After changing a `.hlsl` file, run `src\Aftertouch.Render\Shaders\Compile.ps1` and commit the compiled shaders with it.
 
 ## Contributing
 
 `main` only changes through pull requests. Fork the repository, make your change on a branch of your fork, and open a pull request from there.
 
-- Run `dotnet test` before opening it. A fix comes with a test that fails without it.
+- Turn on the pre-commit hook, or run `dotnet test` before opening it. A fix comes with a test that fails without it.
 - For anything about speed, include `bench\Run.ps1` before and after, with your processor and graphics card.
 - Keep game pointers, Dalamud services and player data out of the library and its tests.
+
+- A pull request can only be merged once its tests pass and it has everything that's on `main`. If `main` has moved on, press *Update branch*.
 
 The rules GitHub enforces for this are in [.github/rulesets](.github/rulesets).
 

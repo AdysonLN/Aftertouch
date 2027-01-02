@@ -1,0 +1,31 @@
+#!/bin/sh
+# Builds and tests what is being committed - not what lies in the folder, so a file that was forgotten is missed here and not by others.
+# To turn it on, once for each clone: git config core.hooksPath .githooks
+# To go without it, once: git commit --no-verify
+set -e
+against=$(git rev-parse -q --verify HEAD || git hash-object -t tree /dev/null)
+changed() { ! git diff --cached --quiet "$against" -- "$@"; }
+changed src tests bench .githooks Directory.Build.props global.json Aftertouch.slnx || exit 0
+
+tree=$(mktemp -d)
+trap 'rm -rf "$tree" 2>/dev/null || true' EXIT
+git checkout-index -a --prefix="$(cygpath -m "$tree")/"
+shaders=no
+if changed src/Aftertouch.Render/Shaders; then shaders=yes; fi
+# (git's own, for this commit: nothing that runs in the copy may take them for its own)
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX
+cd "$tree"
+
+if [ $shaders = yes ]; then
+    echo "pre-commit: are the compiled shaders those of their sources?"
+    cp -r src/Aftertouch.Render/Shaders committed
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/Aftertouch.Render/Shaders/Compile.ps1 > /dev/null
+    for made in src/Aftertouch.Render/Shaders/*.cso; do
+        cmp -s "$made" "committed/${made##*/}" && continue
+        echo "pre-commit: ${made##*/} isn't what its source compiles to. Run src/Aftertouch.Render/Shaders/Compile.ps1 and add what it makes." >&2
+        exit 1
+    done
+fi
+
+echo "pre-commit: tests, and what everything costs"
+dotnet test --nologo -v q || { echo "pre-commit: not committed, the tests above fail." >&2; exit 1; }

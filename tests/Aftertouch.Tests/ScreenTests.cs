@@ -220,6 +220,32 @@ public sealed unsafe class ScreenRendererTests {
         Assert.True(world.Pixels()[(10 * Width + 320) * 4] < was[(10 * Width + 320) * 4]);
     }
 
+    [Theory]
+    [InlineData("Blur")]
+    [InlineData("Dark")]
+    [InlineData("Sharp")]
+    [InlineData("Dart")]
+    [InlineData("Thump")]
+    [InlineData("Rays")]
+    [InlineData("Scrawl")]
+    [InlineData("Twitch")]
+    [InlineData("Quake")]
+    public void Each_look_is_seen_by_itself(string look) {
+        using var world = Make();
+        using var renderer = new ScreenRenderer(world.Device, 1);
+        var none = Mood(world, 0f, 0f) with { Eyes = new(0.2f, 0.5f), Ring = 0.3f };
+        var frame = look switch {
+            "Blur" => none with { Blur = 0.8f }, "Dark" => none with { Dark = 0.8f }, "Sharp" => none with { Sharp = 0.8f }, "Dart" => none with { Dart = 0.8f },
+            "Thump" => none with { Thump = 0.8f }, "Rays" => none with { Rays = 0.8f }, "Scrawl" => none with { Scrawl = 0.8f }, "Twitch" => none with { Twitch = 0.8f },
+            _ => none with { Quake = new(0.01f, 0f) },
+        };
+        Scene(world, 3f);
+        var was = world.Pixels();
+        Assert.False(Draw(world, renderer, none));
+        Assert.True(Draw(world, renderer, frame));
+        Assert.True(Different(was, world.Pixels()) > 200, $"{look}: {Different(was, world.Pixels())}");
+    }
+
     [Fact]
     public void Leaves_a_trail_only_while_it_goes_on() {
         using var world = Make();
@@ -252,16 +278,17 @@ public sealed unsafe class ScreenRendererTests {
     }
 
     [Theory]
-    [InlineData(0.9f, 0f, 0f)]
-    [InlineData(0f, 0.9f, 0f)]
-    [InlineData(0.7f, 0.7f, 0f)]
-    [InlineData(0.7f, 0.7f, 1f)]
-    public void The_mouse_finds_what_is_seen(float drunk, float high, float calm) {
+    [InlineData(0.9f, 0f, 0f, 0f)]
+    [InlineData(0f, 0.9f, 0f, 0f)]
+    [InlineData(0.7f, 0.7f, 0f, 0f)]
+    [InlineData(0.7f, 0.7f, 1f, 0f)]
+    [InlineData(0.7f, 0f, 0f, 0.02f)]
+    public void The_mouse_finds_what_is_seen(float drunk, float high, float calm, float quake) {
         using var world = Make();
         using var renderer = new ScreenRenderer(world.Device, 1);
         foreach(var time in new[] { 1f, 7.3f, 40f }) {
             // (a small light in the dark: where it's seen now, the mouse is to be sent back to where it was)
-            var frame = Mood(world, drunk, high, time, calm: calm) with { Focus = 5f };
+            var frame = Mood(world, drunk, high, time, calm: calm) with { Focus = 5f, Quake = new(quake, -quake) };
             var was = new Vector2(0.62f, 0.4f);
             world.GameBefore(world.DepthAt(3f));
             var pixels = new uint[64];
@@ -296,6 +323,7 @@ public sealed unsafe class ScreenRendererTests {
         for(var i = 0; i < 3; i++) {
             Assert.True(Draw(world, renderer, Stream()));
             Assert.True(Draw(world, renderer, Mood(world, 0.6f, 0.6f, 1f + i * 0.02f)));
+            Assert.True(renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, Pool(world, .45f)));
         }
         Assert.Equal(before, game.Read());
         Assert.Equal(references, game.References());
@@ -315,6 +343,7 @@ public sealed unsafe class ScreenRendererTests {
             world.GameBefore();
             Assert.True(Draw(world, renderer, Stream()));
             Assert.True(Draw(world, renderer, Mood(world, 0.6f, 0.6f)));
+            Assert.True(renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, Pool(world, .45f)));
         }
         Once();
         var before = Held();

@@ -1,0 +1,19 @@
+# What .github/rulesets/tested.json waits for: the job's name there and here has to be the same.
+name: tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      # (not how long things take: these computers are shared. The pre-commit hook does that)
+      - run: dotnet test --nologo --filter "Category!=Speed"
