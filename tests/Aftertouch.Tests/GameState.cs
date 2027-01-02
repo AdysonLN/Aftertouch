@@ -126,6 +126,8 @@ internal sealed unsafe class GameState : IDisposable {
         c->VSSetConstantBuffers1(0, 1, &k, &first, &count);
         c->VSSetConstantBuffers1(1, 1, &k, &first2, &count2);
         c->PSSetConstantBuffers1(0, 1, &k, &first2, &count);
+        c->VSSetConstantBuffers1(2, 1, &k, &first, &count2);
+        for(var slot = 1u; slot < 4; slot++) { var from = 16 * slot; c->PSSetConstantBuffers1(slot, 1, &k, &from, &count2); }
         var views = stackalloc ID3D11ShaderResourceView*[] { view, null, image, image };
         c->PSSetShaderResources(0, 4, views);
         views[0] = image;
@@ -171,7 +173,7 @@ internal sealed unsafe class GameState : IDisposable {
         ID3D11GeometryShader* g; c->GSGetShader(&g, null, null); Say("gs", (nint)g);
         ID3D11HullShader* h; c->HSGetShader(&h, null, null); Say("hs", (nint)h);
         ID3D11DomainShader* m; c->DSGetShader(&m, null, null); Say("ds", (nint)m);
-        for(var slot = 0u; slot < 3; slot++) {
+        for(var slot = 0u; slot < 4; slot++) {
             c->VSGetConstantBuffers1(slot, 1, &b, &x, &y); Say($"vs constants {slot}: {x} {y}", (nint)b);
             c->PSGetConstantBuffers1(slot, 1, &b, &x, &y); Say($"ps constants {slot}: {x} {y}", (nint)b);
         }
@@ -193,9 +195,9 @@ internal sealed unsafe class GameState : IDisposable {
         return ((IUnknown*)o)->Release();
     }
 
-    private static byte[] Compile(string entry, string target) {
+    public static byte[] Compile(string entry, string target, string shaders = Code) {
         ID3DBlob* code, errors;
-        var source = Encoding.ASCII.GetBytes(Code);
+        var source = Encoding.ASCII.GetBytes(shaders);
         if(D3DCompile(source, source.Length, null, 0, 0, entry, target, 0, 0, &code, &errors) < 0)
             throw new InvalidOperationException(errors == null ? "Not compiled." : Marshal.PtrToStringAnsi((nint)errors->GetBufferPointer()));
         var bytes = new ReadOnlySpan<byte>(code->GetBufferPointer(), (int)code->GetBufferSize()).ToArray();

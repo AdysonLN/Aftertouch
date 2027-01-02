@@ -37,6 +37,32 @@ public readonly struct MoodFrame {
     public float Eyelids { get; init; }
     /// <summary>How much of the moving about is left out, for those it makes sick: 0 none, 1 all of it. The trails go too.</summary>
     public float Calm { get; init; }
+    /// <summary>Going under, 0 to 1: all of it soft, till there's nothing left but lights.</summary>
+    public float Blur { get; init; }
+    /// <summary>...and dark, from the sides in. 1: next to nothing left.</summary>
+    public float Dark { get; init; }
+
+    /// <summary>Too much caffeine, 0 to 1: every edge harder, the light colder.</summary>
+    public float Sharp { get; init; }
+    /// <summary>Eyes that won't rest, 0 to 1: sharp only at <see cref="Eyes"/>. Smear: how fast they're on their way there.</summary>
+    public float Dart { get; init; }
+    /// <inheritdoc cref="Dart"/>
+    public float Smear { get; init; }
+    /// <summary>Where they look, on the screen: 0 to 1 each way.</summary>
+    public Vector2 Eyes { get; init; }
+    /// <summary>A heartbeat, 0 to 1. Ring: how far its wave is out, in screen heights from the middle.</summary>
+    public float Thump { get; init; }
+    /// <inheritdoc cref="Thump"/>
+    public float Ring { get; init; }
+    /// <summary>Thin streaks run in from the sides, 0 to 1.</summary>
+    public float Rays { get; init; }
+    /// <summary>Every outline drawn over and over by a hand that shakes, 0 to 1.</summary>
+    public float Scrawl { get; init; }
+    /// <summary>One corner of an eyelid that jumps, 0 to 1.</summary>
+    public float Twitch { get; init; }
+    /// <summary>All of the picture that much off its place this moment, in parts of the screen: a hundredth is a lot.</summary>
+    public Vector2 Quake { get; init; }
+    internal bool Wired => Sharp + Dart + Thump + Rays + Scrawl + Twitch + Quake.LengthSquared() * 1e6f > 0.002f;
 
     /// <summary>What's seen at a place on the screen was here before it swayed (0 to 1 each way, both). For the mouse: send it through
     /// this before looking for what's under it. The same sums as MoodWarp in Mood.hlsl.</summary>
@@ -57,13 +83,13 @@ public readonly struct MoodFrame {
         c += swim * (0.0062f * drunk * drunk * (0.35f + 0.65f * edge));
         var cell = new Vector2(MathF.Sin(c.X * 9f + 1.3f * MathF.Sin(c.Y * 5f + time * 0.31f)), MathF.Sin(c.Y * 10f + 1.3f * MathF.Sin(c.X * 6f - time * 0.27f)));
         c += cell * (0.0040f * high * (0.6f + 0.4f * MathF.Sin(time * 0.7f)) * (0.30f + 0.70f * edge));
-        return c / wide + half;
+        return c / wide + half + Quake;
     }
 }
 
 /// <summary>
-/// Draws what's made of the finished scene itself: see-through liquid that bends what's behind it, and a drunk or dizzy look over
-/// the whole screen. Before the game's own windows, so those stay sharp.
+/// Draws what's made of the finished scene itself: see-through liquid that bends what's behind it, what's seen from under water or
+/// through steam, and a drunk or dizzy look over the whole screen. Before the game's own windows, so those stay sharp.
 /// <para>As with <see cref="OverlayRenderer"/>: make it on a worker thread, and never run its Draw methods,
 /// <see cref="ReleaseTargets"/> and <see cref="Dispose"/> at the same time as each other.</para>
 /// </summary>
@@ -72,10 +98,10 @@ public sealed unsafe class ScreenRenderer : IDisposable {
     private ID3D11Device* device;
     private GameViews game;
     private PictureCopy picture;
-    private ID3D11VertexShader* liquidVs, moodVs;
-    private ID3D11PixelShader* liquidPs, moodPs;
+    private ID3D11VertexShader* liquidVs, moodVs, roomVs;
+    private ID3D11PixelShader* liquidPs, moodPs, roomPs;
     private ID3D11InputLayout* layout;
-    private ID3D11Buffer* pieces, liquidConstants, moodConstants;
+    private ID3D11Buffer* pieces, liquidConstants, moodConstants, roomConstants;
     private ID3D11ShaderResourceView* noise, last;
     private ID3D11Texture2D* lastTexture;
     private (uint Width, uint Height, DXGI_FORMAT Format) lastOf;
@@ -96,7 +122,13 @@ public sealed unsafe class ScreenRenderer : IDisposable {
         public float Drunk, High, Time, Focus;
         public Vector4 Depth;
         public Vector2 Size, Texels;
-        public float Eyelids, HasLast, Calm, Unused;
+        public float Eyelids, HasLast, Calm, Blur;
+        public float Dark, Unused1, Unused2, Unused3;
+        public Vector2 Eyes;
+        public float Dart, Smear;
+        public float Sharp, Scrawl, Rays, Twitch;
+        public float Ring, Thump;
+        public Vector2 Quake;
     }
 
     /// <param name="device">The game's device.</param>
@@ -115,6 +147,8 @@ public sealed unsafe class ScreenRenderer : IDisposable {
             liquidPs = D3D.PixelShader(device, "LiquidPS");
             moodVs = D3D.VertexShader(device, "MoodVS", out _);
             moodPs = D3D.PixelShader(device, "MoodPS");
+            // (compiled later than the others: without them everything else still draws)
+            if(D3D.Has("RoomVS") && D3D.Has("RoomPS")) { roomVs = D3D.VertexShader(device, "RoomVS", out _); roomPs = D3D.PixelShader(device, "RoomPS"); }
             sampler = D3D.LinearSampler(device);
             raster = D3D.BothSides(device);
             alpha = D3D.AlphaBlend(device);
@@ -122,6 +156,7 @@ public sealed unsafe class ScreenRenderer : IDisposable {
             noDepth = D3D.DepthState(device, false, D3D11_COMPARISON_FUNC.D3D11_COMPARISON_ALWAYS);
             liquidConstants = D3D.Constants(device, sizeof(LiquidConstants));
             moodConstants = D3D.Constants(device, sizeof(MoodConstants));
+            roomConstants = D3D.Constants(device, sizeof(RoomConstants));
             pieces = D3D.Instances(device, capacity, sizeof(LiquidPiece));
             MakeNoise();
             Rehearse();
@@ -179,13 +214,14 @@ public sealed unsafe class ScreenRenderer : IDisposable {
     /// <inheritdoc cref="Draw(ID3D11DeviceContext*, ID3D11Texture2D*, ID3D11Texture2D*, Vector2, in LiquidFrame)"/>
     public bool Draw(ID3D11DeviceContext* immediate, ID3D11Texture2D* backbuffer, ID3D11Texture2D* sceneDepth, Vector2 sceneSize, in MoodFrame frame) {
         ObjectDisposedException.ThrowIf(device == null, this);
-        if(!(frame.Drunk > 0f || frame.High > 0f || frame.Eyelids > 0f)) return false;
+        if(!(frame.Drunk > 0f || frame.High > 0f || frame.Eyelids > 0f || frame.Blur > 0f || frame.Dark > 0f || frame.Wired)) return false;
         if(!Begin(backbuffer, sceneDepth, sceneSize, frame.ViewProjection, frame.Near, out var on)) return false;
         var trails = frame.High > 0.001f && frame.Calm < 1f && FitLast(on.Desc);
         var follows = trails && lastAt is { } before && frame.Time >= before && frame.Time - before < TrailsLast;
         var values = new MoodConstants {
             Drunk = frame.Drunk, High = frame.High, Time = frame.Time, Focus = frame.Focus, Depth = on.Distance, Size = on.Size, Texels = on.Texels,
-            Eyelids = frame.Eyelids, HasLast = follows ? 1f : 0f, Calm = frame.Calm,
+            Eyelids = frame.Eyelids, HasLast = follows ? 1f : 0f, Calm = frame.Calm, Blur = frame.Blur, Dark = frame.Dark,
+            Eyes = frame.Eyes, Dart = frame.Dart, Smear = frame.Smear, Sharp = frame.Sharp, Scrawl = frame.Scrawl, Rays = frame.Rays, Twitch = frame.Twitch, Ring = frame.Ring, Thump = frame.Thump, Quake = frame.Quake,
         };
         lastAt = null;
         var c = game.Context(immediate);
@@ -202,6 +238,27 @@ public sealed unsafe class ScreenRenderer : IDisposable {
                 picture.TakeHalf(context, backbuffer, lastTexture);
                 lastAt = frame.Time;
             }
+        } finally {
+            saved.Restore(c);
+            textures.Restore(c);
+        }
+        return true;
+    }
+
+    /// <summary>Draws the screen as it's seen from under water, through steam, or with a pool's water looked down on. Before the
+    /// mood: somebody drunk sways under water too.</summary>
+    /// <inheritdoc cref="Draw(ID3D11DeviceContext*, ID3D11Texture2D*, ID3D11Texture2D*, Vector2, in LiquidFrame)"/>
+    public bool Draw(ID3D11DeviceContext* immediate, ID3D11Texture2D* backbuffer, ID3D11Texture2D* sceneDepth, Vector2 sceneSize, in RoomFrame frame) {
+        ObjectDisposedException.ThrowIf(device == null, this);
+        if(roomVs == null || roomPs == null || !Begin(backbuffer, sceneDepth, sceneSize, frame.ViewProjection, frame.At, out var on) || !RoomConstants.TryMake(frame, on.Distance, on.Size, on.Texels, out var values)) return false;
+        var c = game.Context(immediate);
+        SavedState.Take(c, out var saved);
+        var textures = SavedTextures.Take(c);
+        try {
+            saved.ClearInterfering(c);
+            var context = (ID3D11DeviceContext*)c;
+            D3D.Write(context, roomConstants, &values, sizeof(RoomConstants));
+            Record(context, backbuffer, on, replace, roomConstants, roomVs, roomPs, null, 0);
         } finally {
             saved.Restore(c);
             textures.Restore(c);
@@ -327,6 +384,7 @@ public sealed unsafe class ScreenRenderer : IDisposable {
             for(var i = 0; i < 2; i++) {
                 Draw(context, screen, depth, Vector2.Zero, new LiquidFrame { Pieces = new ReadOnlySpan<LiquidPiece>(in one), Anchor = Vector3.Zero, ViewProjection = view, Time = i });
                 Draw(context, screen, depth, Vector2.Zero, new MoodFrame { Drunk = 0.5f, High = 0.5f, Time = 0.1f * i, Focus = 5f, Near = Vector3.Zero, ViewProjection = view });
+                Draw(context, screen, depth, Vector2.Zero, new RoomFrame { ViewProjection = view, Eye = new Vector3(0, 0, 5), At = Vector3.Zero, Turn = Quaternion.Identity, Scale = 1, Steams = i > 0, Shape = new(2, 2, 1, 0), Level = new(1, 0, 0, 2), Colour = new(0.2f, 0.5f, 0.7f, 0.5f), Drops = 0.5f, Time = i });
             }
         } finally {
             ReleaseTargets();
@@ -347,8 +405,8 @@ public sealed unsafe class ScreenRenderer : IDisposable {
         picture.Release();
         ReleaseLast();
         D3D.Release(ref noise); D3D.Release(ref sampler); D3D.Release(ref noDepth); D3D.Release(ref alpha); D3D.Release(ref replace); D3D.Release(ref raster);
-        D3D.Release(ref liquidConstants); D3D.Release(ref moodConstants); D3D.Release(ref pieces); D3D.Release(ref layout);
-        D3D.Release(ref liquidPs); D3D.Release(ref liquidVs); D3D.Release(ref moodPs); D3D.Release(ref moodVs);
+        D3D.Release(ref liquidConstants); D3D.Release(ref moodConstants); D3D.Release(ref roomConstants); D3D.Release(ref pieces); D3D.Release(ref layout);
+        D3D.Release(ref liquidPs); D3D.Release(ref liquidVs); D3D.Release(ref moodPs); D3D.Release(ref moodVs); D3D.Release(ref roomPs); D3D.Release(ref roomVs);
         D3D.Release(ref device);
     }
 }

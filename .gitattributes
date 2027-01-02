@@ -1,0 +1,2 @@
+# The shell that runs them stops at a carriage return.
+.githooks/* text eol=lf
