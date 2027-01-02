@@ -156,6 +156,57 @@ public sealed unsafe class OverlayRendererTests {
         for(var x = 0; x < 600; x++) Assert.InRange(aside[row + (x + 40) * 4 + 1] - still[row + x * 4 + 1], -2, 2);
     }
 
+    /// <summary>A line round a square that faces the camera: how bright each pixel is, with the square's own place beside it.</summary>
+    private static (float[] Lit, int From, int To) LineOf(World world, OverlayRenderer renderer, float wide, ID3D11Texture2D* depth, Matrix4x4? camera = null, float distance = 2f) {
+        using var mesh = Square(world, distance);
+        float[] With(float line) {
+            world.GameBefore();
+            Assert.True(renderer.Draw(world.Context, world.Backbuffer, depth, Vector2.Zero, Frame(world, mesh) with { Line = line, ViewProjection = camera ?? world.ViewProjection }));
+            return Lit(world);
+        }
+        var all = With(0).AsSpan(180 * 640, 640);
+        return (With(wide), all.IndexOfAnyInRange(0.5f, 2f), all.LastIndexOfAnyInRange(0.5f, 2f));
+    }
+
+    [Theory]
+    [InlineData(1f, 2f)]
+    [InlineData(3f, 2f)]
+    [InlineData(8f, 2f)]
+    [InlineData(8f, 60f)]
+    public void Draws_a_line_that_wide_along_the_inside_of_its_edge(float wide, float distance) {
+        using var world = new World(true, distance, 640, 360);
+        using var renderer = new OverlayRenderer(world.Device);
+        var (lit, from, to) = LineOf(world, renderer, wide, world.Depth, distance: distance);
+        var row = lit.AsSpan(180 * 640, 640);
+        Assert.InRange(to - from, 60, 120);
+        for(var x = 0; x < 640; x++) {
+            var deep = Math.Min(x - from, to - x);   // (how far in)
+            if(deep < -1 || deep > wide + 1) Assert.InRange(row[x], -0.05f, 0.05f);
+            if(deep > 0 && deep < wide - 1) Assert.InRange(row[x], 0.9f, 1.05f);
+        }
+        Assert.InRange(row[from..(from + to >> 1)].ToArray().Sum(), wide - 0.8f, wide + 0.8f);
+    }
+
+    [Fact]
+    public void Draws_no_line_where_something_stands_in_front_or_the_screen_ends() {
+        using var world = new World(true, 2f, 640, 360);
+        using var renderer = new OverlayRenderer(world.Device);
+        // (something nearer over its left half)
+        var depth = BothRenderersTests.DepthOf(world, (x, _) => x < 320 ? world.DepthAt(-0.5f) : 0f);
+        var (lit, _, to) = LineOf(world, renderer, 4, depth);
+        depth->Release();
+        for(var y = 0; y < 360; y++) for(var x = 0; x < 319; x++) Assert.InRange(lit[y * 640 + x], -0.05f, 0.05f);   // (the last one: smoothed a little over the edge)
+        var row = lit.AsSpan(180 * 640, 640);
+        for(var x = 322; x < to - 6; x++) Assert.InRange(row[x], -0.05f, 0.05f);
+        Assert.InRange(row[to - 2], 0.9f, 1.05f);
+        // (its middle in the screen's bottom right corner)
+        var half = (to - 320) + 1;
+        var (cut, _, _) = LineOf(world, renderer, 4, world.Depth, Moved(world, 320, 180));
+        row = cut.AsSpan(350 * 640, 640);
+        Assert.InRange(row[640 - half + 2], 0.9f, 1.05f);
+        for(var y = 360 - half + 7; y < 360; y++) for(var x = 640 - half + 7; x < 640; x++) Assert.InRange(cut[y * 640 + x], -0.05f, 0.05f);
+    }
+
     [Fact]
     public void Leaves_the_context_as_it_was() {
         using var world = new World(true, 2f, 640, 360);

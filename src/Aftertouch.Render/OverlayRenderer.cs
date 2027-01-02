@@ -25,6 +25,9 @@ public readonly record struct OverlayFrame {
     public required Vector3 Anchor { get; init; }
     /// <summary>Colour and opacity.</summary>
     public required Vector4 Tint { get; init; }
+    /// <summary>Above 0: not all of the mesh, only a line along the inside of its edge, this many of the screen's pixels wide.
+    /// Where something stands in front of it, or the screen ends, isn't its edge.</summary>
+    public float Line { get; init; }
     /// <summary>The game camera's view and projection. As the game has it: a shake for temporal smoothing is taken out here.</summary>
     public required Matrix4x4 ViewProjection { get; init; }
     /// <summary>Where the camera is.</summary>
@@ -45,7 +48,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
     private ID3D11Device* device;
     private GameViews game;
     private ID3D11VertexShader* skinVs, compositeVs;
-    private ID3D11PixelShader* meshPs, compositePs;
+    private ID3D11PixelShader* meshPs, compositePs, shapePs, linePs;
     private ID3D11InputLayout* layout;
     private ID3D11Buffer* frameConstants, boneConstants;
     private OverlayTile tile = null!;   // (made in the constructor, or that throws)
@@ -58,7 +61,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
     private struct FrameConstants {
         public Matrix4x4 LocalToClip;
-        public Vector4 SceneTexel, SceneLimitAndUv, Style, Bias, Tint;
+        public Vector4 SceneTexel, SceneLimitAndUv, Style, Bias, Tint, Edge;
     }
 
     /// <param name="device">The game's device.</param>
@@ -101,7 +104,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         if(blend.Advance(frame.Mesh, frame.Mesh.Bounds, frame.Bones, frame.Generation, frame.Time, frame.AtOnce)) bonesSent = false;
         var screen = new Vector2(back.Width, back.Height);
         var localToClip = Matrix4x4.CreateTranslation(frame.Anchor) * Projection.Still(frame.ViewProjection, screen);
-        if(!OverlayCrop.TryMake(localToClip, blend.Min, blend.Max, screen, out var crop)) return false;
+        if(!OverlayCrop.TryMake(localToClip, blend.Min, blend.Max, screen, out var crop, MathF.Max(frame.Line, 0))) return false;
         var toCamera = frame.Camera - frame.Anchor;
         var near = Vector4.Transform(new Vector4(toCamera * 0.1f, 1f), localToClip);
         var far = Vector4.Transform(new Vector4(toCamera * -0.1f, 1f), localToClip);
@@ -120,7 +123,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
             SavedState.Take(c, out var saved);
             try {
                 saved.ClearInterfering(c);
-                Record((ID3D11DeviceContext*)c, frame.Mesh, target, scene, constants, crop, part, reversed);
+                Record((ID3D11DeviceContext*)c, frame.Mesh, target, scene, constants, crop, part, reversed, frame.Line > 0);
             } finally { saved.Restore(c); }
         }
         return true;
@@ -157,7 +160,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
             Matrix4x4[] first = [Matrix4x4.Identity], second = [Matrix4x4.Identity];
             for(var i = 0; i < 3; i++) {
                 Draw(context, screen, depth, Vector2.Zero, new OverlayFrame {
-                    Mesh = mesh, Bones = i == 0 ? first : second, Anchor = Vector3.Zero, Tint = Vector4.One, Camera = new Vector3(0, 0, 5), Time = i,
+                    Mesh = mesh, Bones = i == 0 ? first : second, Anchor = Vector3.Zero, Tint = Vector4.One, Line = i == 2 ? 2 : 0, Camera = new Vector3(0, 0, 5), Time = i,
                     ViewProjection = Matrix4x4.CreateLookAt(new Vector3(0, 0, 5), Vector3.Zero, Vector3.UnitY) * Matrix4x4.CreatePerspectiveFieldOfView(1f, 1f, 0.1f, 100f),
                 });
                 var target = game.Backbuffer(screen);
@@ -190,9 +193,10 @@ public sealed unsafe class OverlayRenderer : IDisposable {
             shift.X, shift.Y, 0, 1);
 
         var texels = GameViews.TexelsPerPixel(sceneSize, sceneTexture, screen);
-        // 4 mm toward the camera, projected once here instead of for every pixel
+        // 4 mm toward the camera, projected once here instead of for every pixel. (A line's at the edge, where a round thing is seen at its
+        // steepest: 2 cm, it's only to know what stands in front)
         var length = toCamera.Length();
-        var bias = length > 1e-6f ? Vector4.Transform(new Vector4(toCamera * (0.004f / length), 0f), localToClip) : Vector4.Zero;
+        var bias = length > 1e-6f ? Vector4.Transform(new Vector4(toCamera * ((frame.Line > 0 ? 0.02f : 0.004f) / length), 0f), localToClip) : Vector4.Zero;
         return new FrameConstants {
             LocalToClip = m,
             SceneTexel = new Vector4(crop.From * texels, crop.Size.X * texels.X / part.X, crop.Size.Y * texels.Y / part.Y),
@@ -201,17 +205,18 @@ public sealed unsafe class OverlayRenderer : IDisposable {
             Style = new Vector4(frame.Tint.W, hasScene ? 1f : 0f, reversed ? 1f : -1f, frame.Mesh.EndFade),
             Bias = new Vector4(bias.Z, bias.W, 0f, 0f),
             Tint = frame.Tint,
+            Edge = new Vector4(new Vector2(frame.Line) * part / (crop.Size * tile), 0.5f / tile.X, 0.5f / tile.Y),
         };
     }
 
     private void Record(ID3D11DeviceContext* c, SkinnedMesh mesh, ID3D11RenderTargetView* target, ID3D11ShaderResourceView* scene,
-        in FrameConstants constants, OverlayCrop crop, Vector2 part, bool reversed) {
+        in FrameConstants constants, OverlayCrop crop, Vector2 part, bool reversed, bool line) {
         fixed(FrameConstants* data = &constants) D3D.Write(c, frameConstants, data, sizeof(FrameConstants));
         if(!bonesSent) SendBones(c);
 
         // the mesh, into the tile
         var tileOut = tile.Target;
-        var clear = stackalloc float[] { constants.Tint.X, constants.Tint.Y, constants.Tint.Z, 0f };
+        var clear = stackalloc float[] { line ? 0f : constants.Tint.X, line ? 0f : constants.Tint.Y, line ? 0f : constants.Tint.Z, 0f };
         c->OMSetRenderTargets(1, &tileOut, tile.Depth);
         c->ClearRenderTargetView(tileOut, clear);
         c->ClearDepthStencilView(tile.Depth, (uint)D3D11_CLEAR_FLAG.D3D11_CLEAR_DEPTH, reversed ? 0f : 1f, 0);
@@ -229,7 +234,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         var buffers = stackalloc ID3D11Buffer*[] { frameConstants, boneConstants };
         c->VSSetShader(skinVs, null, 0);
         c->VSSetConstantBuffers(0, 2, buffers);
-        c->PSSetShader(meshPs, null, 0);
+        c->PSSetShader(line ? shapePs : meshPs, null, 0);
         c->PSSetConstantBuffers(0, 1, buffers);
         c->PSSetShaderResources(0, 1, &scene);
         var sample = sampler;
@@ -244,7 +249,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         c->RSSetViewports(1, &viewport);
         c->IASetInputLayout(null);
         c->VSSetShader(compositeVs, null, 0);
-        c->PSSetShader(compositePs, null, 0);
+        c->PSSetShader(line ? linePs : compositePs, null, 0);
         var image = tile.View;
         c->PSSetShaderResources(0, 1, &image);
         c->Draw(3, 0);
@@ -315,6 +320,8 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         compositeVs = vs;
         meshPs = D3D.PixelShader(device, "MeshPS");
         compositePs = D3D.PixelShader(device, "CompositePS");
+        shapePs = D3D.PixelShader(device, "ShapePS");
+        linePs = D3D.PixelShader(device, "LinePS");
     }
 
     /// <inheritdoc/>
@@ -325,7 +332,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
         D3D.Release(ref noDepth); D3D.Release(ref reversedDepth); D3D.Release(ref forwardDepth);
         tile?.Dispose();
         D3D.Release(ref boneConstants); D3D.Release(ref frameConstants);
-        D3D.Release(ref layout); D3D.Release(ref compositePs); D3D.Release(ref meshPs); D3D.Release(ref compositeVs); D3D.Release(ref skinVs);
+        D3D.Release(ref layout); D3D.Release(ref linePs); D3D.Release(ref shapePs); D3D.Release(ref compositePs); D3D.Release(ref meshPs); D3D.Release(ref compositeVs); D3D.Release(ref skinVs);
         D3D.Release(ref device);
     }
 }

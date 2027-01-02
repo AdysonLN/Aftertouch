@@ -1,6 +1,6 @@
 # Run after editing any of the .hlsl files. Commit the outputs so builds also work without a shader compiler.
 # Uses the compiler Windows comes with (d3dcompiler_47.dll) - no Windows SDK needed.
-param([string[]]$Entries = @('SkinVS', 'MeshPS', 'CompositeVS', 'CompositePS', 'EffectVS', 'EffectPS', 'LiquidVS', 'LiquidPS', 'MoodVS', 'MoodPS', 'RoomVS', 'RoomPS', 'ProbeVS', 'ProbePS', 'FireVS', 'FirePS', 'FireGlowVS', 'FireGlowPS', 'FireLightVS', 'FireLightPS'))
+param([string[]]$Entries = @('SkinVS', 'MeshPS', 'CompositeVS', 'CompositePS', 'ShapePS', 'LinePS', 'EffectVS', 'EffectPS', 'LiquidVS', 'LiquidPS', 'MoodVS', 'MoodPS', 'RoomVS', 'RoomPS', 'ProbeVS', 'ProbePS', 'FireVS', 'FirePS', 'FireGlowVS', 'FireGlowPS', 'FireLightVS', 'FireLightPS'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text;
