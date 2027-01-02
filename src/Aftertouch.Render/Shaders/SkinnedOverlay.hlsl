@@ -40,17 +40,27 @@ MeshOut SkinVS(SkinIn v) {
     return o;
 }
 
+// The furthest of the four texels round a place. On a face seen at a slant, and where two of them meet, the nearest one alone
+// is in front of that very face as often as not: it had stripes and gaps.
+float SceneAt(float2 at) {
+    int2 last = int2(SceneLimitAndUv.xy), a = clamp(int2(floor(at - 0.5)), int2(0, 0), last), b = min(a + 1, last);
+    float4 four = float4(Image.Load(int3(a, 0)).r, Image.Load(int3(b.x, a.y, 0)).r, Image.Load(int3(a.x, b.y, 0)).r, Image.Load(int3(b, 0)).r) * Style.z;
+    return min(min(four.x, four.y), min(four.z, four.w)) * Style.z;
+}
+
 float4 MeshPS(MeshOut i) : SV_Target {
     float visibility = 1;
     [branch] if (Style.y != 0) {
-        int2 texel = clamp(int2(SceneTexel.xy + i.Pos.xy * SceneTexel.zw), int2(0, 0), int2(SceneLimitAndUv.xy));
-        float scene = Image.Load(int3(texel, 0)).r;
+        float scene = SceneAt(SceneTexel.xy + i.Pos.xy * SceneTexel.zw);
         // SV_Position.w is clip w itself, not 1/w. Compare in normalized depth, with room for touching the surface.
         float2 nearer = float2(i.Pos.z, 1) + Bias.xy / i.Pos.w;
         float tolerance = 0.0000001;
         if (nearer.y > 0.00001)
             tolerance = max(tolerance, (nearer.x / nearer.y - i.Pos.z) * Style.z);
-        visibility = smoothstep(-tolerance, tolerance * 0.25, (i.Pos.z - scene) * Style.z);
+        // (the scene may have been drawn half a texel off, another way each frame: on a slant that's this much depth)
+        float2 slant = abs(float2(ddx(i.Pos.z), ddy(i.Pos.z))) / SceneTexel.zw;
+        float slack = min((slant.x + slant.y) * 0.5, tolerance * 4);
+        visibility = smoothstep(-tolerance, tolerance * 0.25, (i.Pos.z - scene) * Style.z + slack);
         if (visibility <= 0.001) discard;
     }
     // (a band's: how far along it)

@@ -59,6 +59,77 @@ public sealed unsafe class OverlayRendererTests {
         Assert.Equal(0, Drawn(world, renderer, mesh, -0.02f));                            // (2 cm in front of it)
     }
 
+    /// <summary>How bright each pixel is, 0 to 1 of the tint's green over the empty screen's.</summary>
+    private static float[] Lit(World world) {
+        var pixels = world.Pixels();
+        var empty = pixels[1] / 255f;
+        var all = world.Tint.Y * world.Tint.W + empty * (1 - world.Tint.W) - empty;
+        return Enumerable.Range(0, world.Width * world.Height).Select(i => (pixels[i * 4 + 1] / 255f - empty) / all).ToArray();
+    }
+
+    [Fact]
+    public void Is_as_sharp_when_it_covers_the_screen() {
+        using var world = new World(true, 2f, 1280, 720);
+        using var renderer = new OverlayRenderer(world.Device);
+        // (a fence over most of the screen: three pixels of it, three of nothing)
+        var facing = Matrix4x4.CreateWorld(Vector3.Zero, world.Anchor - world.Camera, Vector3.UnitY);
+        var pixel = 2 * 2f * MathF.Tan(0.4f) / world.Height;
+        const int bars = 190;
+        var vertices = new SkinVertex[bars * 4];
+        var indices = new List<int>();
+        for(var i = 0; i < vertices.Length; i++) {
+            vertices[i].RestA = Vector3.Transform(new Vector3((i / 4 - bars / 2) * 6 + (i & 1) * 3, ((i >> 1 & 1) - 0.5f) * 600, 0) * pixel, facing);
+            vertices[i].WeightsA[0] = 1;
+            vertices[i].Opacity = 1;
+            if((i & 3) == 0) indices.AddRange([i, i + 1, i + 2, i + 1, i + 3, i + 2]);
+        }
+        using var fence = new SkinnedMesh(world.Device, vertices, indices.ToArray(), 1);
+        world.GameBefore();
+        Assert.True(renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, Frame(world, fence)));
+        var row = Lit(world).AsSpan(360 * 1280, 1280);
+        for(var bar = 0; bar < bars - 1; bar++) {
+            var at = 640 + (bar - bars / 2) * 6 + 1;   // (the middle one of the three)
+            Assert.InRange(row[at], 0.95f, 1.05f);
+            Assert.InRange(row[at + 3], -0.05f, 0.05f);
+        }
+    }
+
+    [Theory]
+    [InlineData(30f)]
+    [InlineData(60f)]
+    [InlineData(75f)]   // (steeper, with so few pixels, half a texel is more than what hides it may be off)
+    public void Is_one_even_layer_on_a_slanted_face(float degrees) {
+        using var world = new World(true, 2f, 640, 360);
+        using var renderer = new OverlayRenderer(world.Device);
+        var away = Vector3.Normalize(world.Anchor - world.Camera);
+        var turned = Matrix4x4.CreateWorld(Vector3.Zero, away, Vector3.UnitY) * Matrix4x4.CreateFromAxisAngle(Vector3.UnitY, degrees * MathF.PI / 180);
+        var vertices = new SkinVertex[4];
+        for(var i = 0; i < 4; i++) {
+            vertices[i].RestA = Vector3.Transform(new Vector3((i & 1) - 0.5f, (i >> 1) - 0.5f, 0), turned);
+            vertices[i].WeightsA[0] = 1;
+            vertices[i].Opacity = 1;
+        }
+        using var face = new SkinnedMesh(world.Device, vertices, [0, 1, 2, 1, 3, 2], 1);
+        var normal = Vector3.TransformNormal(Vector3.UnitZ, turned);
+        Assert.True(Matrix4x4.Invert(world.ViewProjection, out var back));
+        // (that face is what the scene shows there, at half the screen's resolution, and up to half a texel off)
+        foreach(var off in new Vector2[] { default, new(0.5f, 0), new(-0.5f, 0), new(0.3f, -0.4f) }) {
+            var depth = BothRenderersTests.DepthOf(world, (x, y) => {
+                if(x >= 320 || y >= 180) return 1f;
+                var through = Vector4.Transform(new Vector4((x + 0.5f + off.X) / 160 - 1, 1 - (y + 0.5f + off.Y) / 90, 0.5f, 1), back);
+                var way = new Vector3(through.X, through.Y, through.Z) / through.W - world.Camera;
+                var clip = Vector4.Transform(new Vector4(world.Camera + way * (Vector3.Dot(world.Anchor - world.Camera, normal) / Vector3.Dot(way, normal)), 1), world.ViewProjection);
+                return clip.W > 0 ? clip.Z / clip.W : 0f;
+            });
+            world.GameBefore();
+            Assert.True(renderer.Draw(world.Context, world.Backbuffer, depth, new Vector2(320, 180), Frame(world, face)));
+            depth->Release();
+            var lit = Lit(world);
+            var wide = (int)(0.3f * MathF.Cos(degrees * MathF.PI / 180) * 360 / (2 * 2f * MathF.Tan(0.4f)));   // (well inside its edges)
+            for(var y = 140; y < 220; y++) for(var x = 320 - wide; x <= 320 + wide; x++) Assert.InRange(lit[y * 640 + x], 0.95f, 1.05f);
+        }
+    }
+
     [Fact]
     public void Leaves_the_context_as_it_was() {
         using var world = new World(true, 2f, 640, 360);
