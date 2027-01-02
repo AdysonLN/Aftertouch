@@ -16,6 +16,9 @@ internal static unsafe class D3D {
         value = null;
     }
 
+    /// <summary>That shader is in the assembly.</summary>
+    public static bool Has(string name) => typeof(D3D).Assembly.GetManifestResourceInfo($"Aftertouch.Render.{name}.cso") != null;
+
     public static byte[] Shader(string name) {
         using var stream = typeof(D3D).Assembly.GetManifestResourceStream($"Aftertouch.Render.{name}.cso")
             ?? throw new InvalidOperationException($"The shader {name} is missing from the assembly.");

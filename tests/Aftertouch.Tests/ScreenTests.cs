@@ -36,6 +36,69 @@ public sealed unsafe class ScreenRendererTests {
         fixed(uint* data = pixels) world.Context->UpdateSubresource((ID3D11Resource*)world.Backbuffer, 0, &box, data, (uint)(to - from) * 4, 0);
     }
 
+    /// <summary>In a pool that stands round the camera, its water so far over the lens; or looked down into from over it.</summary>
+    private static RoomFrame Pool(World world, float over, float looks = 0f, Vector3? eye = null) => new() {
+        ViewProjection = world.ViewProjection, Eye = eye ?? world.Camera, At = world.Camera - Vector3.UnitY * (1.09f - over), Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = 1,
+        Shape = new(3.03f, 1.73f, 1.7f, 0), Level = new(1.09f, .03f, .1f, looks), Colour = new(.20f, .55f, .75f, .55f), Time = 7,
+    };
+    private static void Kept(World world, string name) { if(Environment.GetEnvironmentVariable("AFTERTOUCH_PICTURES") is { Length: > 0 } folder) System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder, name + ".rgba"), world.Pixels()); }
+
+    /// <summary>Straight down, or slanting, into a pool a metre deep: its surface is there, it moves, and what stands before it isn't touched.</summary>
+    [Fact]
+    public void Water_is_seen_from_above() {
+        using var world = Make();
+        using var renderer = new ScreenRenderer(world.Device, 4);
+        var at = new Vector3(100, 5, -50); var projection = Matrix4x4.CreatePerspectiveFieldOfView(0.8f, Width / (float)Height, 0.1f, 1000f); (projection.M33, projection.M43) = (0.1f / 999.9f, 100f / 999.9f);
+        byte[] Seen(string name, Vector3 eye, float floor, float time) {
+            world.GameBefore(projection.M43 / floor - projection.M33); var tiles = new uint[Width * Height];
+            for(var i = 0; i < tiles.Length; i++) { int x = i % Width, y = i / Width; tiles[i] = x % 64 < 3 || y % 64 < 3 ? 0xFF6A5030u : 0xFF8A6A40u; }
+            var box = new D3D11_BOX(0, 0, 0, Width, Height, 1); fixed(uint* data = tiles) world.Context->UpdateSubresource((ID3D11Resource*)world.Backbuffer, 0, &box, data, Width * 4, 0);
+            renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, new RoomFrame { ViewProjection = Matrix4x4.CreateLookAt(eye, at + new Vector3(0, 1.09f, 0), Vector3.UnitZ) * projection, Eye = eye, At = at, Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = 1,
+                Shape = new(3.03f, 1.73f, 1.7f, 0), Level = new(1.09f, .03f, .1f, 0), Colour = new(.18f, .62f, .82f, .55f), Time = time });
+            Kept(world, name); return world.Pixels();
+        }
+        var down = at + new Vector3(0, 4.1f, .01f); var one = Seen("above_a", down, 4.07f, 7); var two = Seen("above_b", down, 4.07f, 8.5f); Assert.True(Different(one, two) > .3f * Width * Height, "it doesn't move");
+        var slant = at + new Vector3(0, 3.0f, -3.4f); Seen("above_c", slant, 4.6f, 7);
+        // (all of it nearer than the water: nothing's done)
+        world.GameBefore(projection.M43 / 1.5f - projection.M33); var before = world.Pixels(); renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, new RoomFrame { ViewProjection = Matrix4x4.CreateLookAt(down, at, Vector3.UnitZ) * projection, Eye = down, At = at, Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = 1, Shape = new(3.03f, 1.73f, 1.7f, 0), Level = new(1.09f, .03f, .1f, 0), Colour = new(.18f, .62f, .82f, .55f), Time = 7 });
+        Assert.Equal(0, Different(before, world.Pixels()));
+    }
+
+    /// <summary>From below its surface isn't a lid: what's over it is seen through it, looked at flat as well.</summary>
+    [Fact]
+    public void The_room_is_seen_from_under_water() {
+        using var world = Make();
+        using var renderer = new ScreenRenderer(world.Device, 4);
+        var at = new Vector3(100, 5, -50); var projection = Matrix4x4.CreatePerspectiveFieldOfView(0.8f, Width / (float)Height, 0.1f, 1000f); (projection.M33, projection.M43) = (0.1f / 999.9f, 100f / 999.9f);
+        foreach(var (name, rise) in new[] { ("up_flat", .9f), ("up_steep", 2.6f) }) {
+            // (the left half dark, the right half light)
+            world.GameBefore(projection.M43 / 9f - projection.M33); var halves = new uint[Width * Height]; for(var i = 0; i < halves.Length; i++) halves[i] = i % Width < Width / 2 ? 0xFF202020u : 0xFFC0C0C0u;
+            var box = new D3D11_BOX(0, 0, 0, Width, Height, 1); fixed(uint* data = halves) world.Context->UpdateSubresource((ID3D11Resource*)world.Backbuffer, 0, &box, data, Width * 4, 0);
+            var eye = at + new Vector3(0, .5f, -1.2f); renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, new RoomFrame { ViewProjection = Matrix4x4.CreateLookAt(eye, eye + new Vector3(0, rise, 2), Vector3.UnitY) * projection, Eye = eye, At = at, Turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2), Scale = 1,
+                Shape = new(3.03f, 1.73f, 1.7f, 0), Level = new(1.09f, .03f, .1f, 0), Colour = new(.18f, .62f, .82f, .55f), Time = 7 });
+            Kept(world, name); var seen = world.Pixels(); float Light(int from) { var sum = 0f; for(var y = 10; y < Height / 3; y++) for(var x = from; x < from + Width / 4; x++) { var i = (y * Width + x) * 4; sum += seen[i] + seen[i + 1] + seen[i + 2]; } return sum / (3 * (Height / 3 - 10) * (Width / 4)); }
+            float dark = Light(Width / 8), light = Light(Width * 5 / 8); Assert.True(light - dark > 40, $"{name}: a lid, {dark} {light}");
+        }
+    }
+
+    [Fact]
+    public void A_camera_under_water_sees_it() {
+        using var world = Make();
+        using var renderer = new ScreenRenderer(world.Device, 4);
+        int Seen(string name, RoomFrame frame) {
+            Scene(world, 1.2f);
+            var was = world.Pixels();
+            renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, frame);
+            Kept(world, name);
+            return Different(was, world.Pixels());
+        }
+        var all = Width * Height;
+        Assert.True(Seen("under", Pool(world, .45f)) > .95f * all);
+        Assert.True(Seen("half", Pool(world, 0f)) is var half && half > .2f * all, $"{half}");
+        // (told no place for the camera: nothing, it was so whenever that stood still)
+        Assert.Equal(0, Seen("nowhere", Pool(world, .45f, eye: Vector3.Zero)));
+    }
+
     private static int Different(byte[] a, byte[] b) {
         ReadOnlySpan<uint> x = MemoryMarshal.Cast<byte, uint>(a), y = MemoryMarshal.Cast<byte, uint>(b);
         var n = 0;
