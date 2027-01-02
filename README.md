@@ -98,6 +98,10 @@ if(passes.Wants(count, targets, depth)) {
 
 `SkinnedMesh.EndFade` makes the mesh a band that fades out toward both ends, such as a highlight round an elbow. Each vertex's `Opacity` is then how far along the band it is, from -1 to 1.
 
+### A line instead of a highlight
+
+`OverlayFrame.Line` draws only a line along the inside of the mesh's edge, that many of the screen's pixels wide. It's on the mesh's own pixels, so it covers nothing beside it, and there's none where something stands in front of the mesh or the screen cuts it off.
+
 ### Smoke, flames and liquid
 
 `EffectRenderer` works like `OverlayRenderer`: make it on a worker, draw at the same moment, call `ReleaseTargets()` before `ResizeBuffers`. Both can draw in one frame. Call `passes.Done()` after the last one.

@@ -65,7 +65,7 @@ public sealed unsafe class BothRenderersTests {
     }
 
     /// <summary>A scene depth with exactly this in it.</summary>
-    private static ID3D11Texture2D* DepthOf(World world, Func<int, int, float> at) {
+    internal static ID3D11Texture2D* DepthOf(World world, Func<int, int, float> at) {
         var values = new float[Width * Height];
         for(var i = 0; i < values.Length; i++) values[i] = at(i % Width, i / Width);
         var desc = new D3D11_TEXTURE2D_DESC {

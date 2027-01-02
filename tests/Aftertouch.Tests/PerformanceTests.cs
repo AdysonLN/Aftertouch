@@ -69,6 +69,9 @@ public sealed unsafe class PerformanceTests(ITestOutputHelper output) {
                 "overlay" => overlay.Draw(World.Context, World.Backbuffer, World.Depth, Vector2.Zero, new OverlayFrame {
                     Mesh = mesh, Bones = bones, Anchor = World.Anchor, Tint = World.Tint, ViewProjection = seen, Camera = World.Camera, Time = (long)(time * Stopwatch.Frequency),
                 }),
+                "line" => overlay.Draw(World.Context, World.Backbuffer, World.Depth, Vector2.Zero, new OverlayFrame {
+                    Mesh = mesh, Bones = bones, Anchor = World.Anchor, Tint = World.Tint, Line = 4, ViewProjection = seen, Camera = World.Camera, Time = (long)(time * Stopwatch.Frequency),
+                }),
                 "smoke" => Effects(smoke),
                 "sparks" => Effects(sparks),
                 "bubbles" => Effects(bubbles),
@@ -141,7 +144,7 @@ public sealed unsafe class PerformanceTests(ITestOutputHelper output) {
     /// <summary>Each with the most it may cost, in yardsticks: about 1.4 times the most it did on 2027-01-02, so that twice the work never fits. Something that's
     /// meant to cost more gets a new number here, in the same commit, where it's seen.</summary>
     private static readonly (string What, double Most)[] Limits = [
-        ("overlay", 0.07), ("smoke", 0.6), ("sparks", 0.04), ("bubbles", 0.6), ("liquid", 0.16), ("drunk", 0.75), ("high", 1.25), ("coffee", 2.1), ("fainting", 1.5),
+        ("overlay", 0.07), ("line", 0.12), ("smoke", 0.6), ("sparks", 0.04), ("bubbles", 0.6), ("liquid", 0.16), ("drunk", 0.75), ("high", 1.25), ("coffee", 2.1), ("fainting", 1.5),
         ("under water", 1.7), ("steam", 2), ("fireworks", 1.2), ("fireworks' light", 1.45), ("probe", 0.04),
     ];
     /// <summary>The most any of them may keep the game's thread, in microseconds. They take 20 to 110: far more is a wait for the card, or something made anew each frame.</summary>
