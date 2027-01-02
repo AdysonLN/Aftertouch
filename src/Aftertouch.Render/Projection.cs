@@ -34,6 +34,22 @@ internal static class Projection {
     /// <summary>The camera's up, in the world.</summary>
     public static Vector3 Up(in Matrix4x4 m) => Direction(new Vector3(m.M12, m.M22, m.M32), Vector3.UnitY);
 
+    /// <summary>The camera without its shake. A game with temporal smoothing (TAA, DLSS) moves its camera by part of a pixel, another way each frame, and undoes that in the finished
+    /// picture: what's drawn onto that picture with the camera as it is shivers.</summary>
+    public static Matrix4x4 Still(Matrix4x4 m, Vector2 screen) {
+        // (it moves the picture after all the rest, so it's a bit of "ahead" in "right" and in "up", which have none of it otherwise)
+        Vector3 ahead = new(m.M14, m.M24, m.M34), right = new(m.M11, m.M21, m.M31), up = new(m.M12, m.M22, m.M32);
+        var deep = ahead.LengthSquared();
+        if(!(deep > 1e-6f)) return m;
+        float x = Vector3.Dot(right, ahead) / deep, y = Vector3.Dot(up, ahead) / deep;
+        // (half a pixel of what the scene is drawn with, which may be three of the screen's. More than that, and it looks past its middle on purpose)
+        const float most = 2f;
+        if(!(MathF.Abs(x) * screen.X < 2 * most && MathF.Abs(y) * screen.Y < 2 * most)) return m;
+        (m.M11, m.M21, m.M31, m.M41) = (m.M11 - x * m.M14, m.M21 - x * m.M24, m.M31 - x * m.M34, m.M41 - x * m.M44);
+        (m.M12, m.M22, m.M32, m.M42) = (m.M12 - y * m.M14, m.M22 - y * m.M24, m.M32 - y * m.M34, m.M42 - y * m.M44);
+        return m;
+    }
+
     private static Vector3 Direction(Vector3 v, Vector3 otherwise) {
         var length = v.Length();
         return length > 1e-6f ? v / length : otherwise;

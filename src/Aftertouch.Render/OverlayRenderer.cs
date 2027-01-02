@@ -25,7 +25,7 @@ public readonly record struct OverlayFrame {
     public required Vector3 Anchor { get; init; }
     /// <summary>Colour and opacity.</summary>
     public required Vector4 Tint { get; init; }
-    /// <summary>The game camera's view and projection.</summary>
+    /// <summary>The game camera's view and projection. As the game has it: a shake for temporal smoothing is taken out here.</summary>
     public required Matrix4x4 ViewProjection { get; init; }
     /// <summary>Where the camera is.</summary>
     public required Vector3 Camera { get; init; }
@@ -100,7 +100,7 @@ public sealed unsafe class OverlayRenderer : IDisposable {
 
         if(blend.Advance(frame.Mesh, frame.Mesh.Bounds, frame.Bones, frame.Generation, frame.Time, frame.AtOnce)) bonesSent = false;
         var screen = new Vector2(back.Width, back.Height);
-        var localToClip = Matrix4x4.CreateTranslation(frame.Anchor) * frame.ViewProjection;
+        var localToClip = Matrix4x4.CreateTranslation(frame.Anchor) * Projection.Still(frame.ViewProjection, screen);
         if(!OverlayCrop.TryMake(localToClip, blend.Min, blend.Max, screen, out var crop)) return false;
         var toCamera = frame.Camera - frame.Anchor;
         var near = Vector4.Transform(new Vector4(toCamera * 0.1f, 1f), localToClip);

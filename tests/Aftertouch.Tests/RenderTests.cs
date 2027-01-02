@@ -130,6 +130,32 @@ public sealed unsafe class OverlayRendererTests {
         }
     }
 
+    /// <summary>That camera's picture moved by so many pixels.</summary>
+    private static Matrix4x4 Moved(World world, float x, float y) =>
+        world.ViewProjection * new Matrix4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x * 2 / world.Width, -y * 2 / world.Height, 0, 1);
+
+    [Fact]
+    public void Stands_still_while_the_camera_shakes() {
+        using var world = new World(true, 2f, 640, 360);
+        using var renderer = new OverlayRenderer(world.Device);
+        using var mesh = Square(world, 2f);
+        byte[] With(Matrix4x4 camera) {
+            world.GameBefore();
+            Assert.True(renderer.Draw(world.Context, world.Backbuffer, world.Depth, Vector2.Zero, Frame(world, mesh) with { ViewProjection = camera }));
+            return world.Pixels();
+        }
+        var still = With(world.ViewProjection);
+        // (up to half a pixel of a scene drawn at a third of the screen's size)
+        foreach(var (x, y) in new[] { (0.3f, -0.2f), (-0.45f, 0.5f), (1.5f, 1.5f), (-1.4f, 0.7f) }) {
+            var now = With(Moved(world, x, y));
+            for(var i = 0; i < now.Length; i++) Assert.InRange(now[i] - still[i], -2, 2);
+        }
+        // (and one that looks past its middle on purpose is left as it is)
+        var aside = With(Moved(world, 40, 0));
+        var row = 180 * 640 * 4;
+        for(var x = 0; x < 600; x++) Assert.InRange(aside[row + (x + 40) * 4 + 1] - still[row + x * 4 + 1], -2, 2);
+    }
+
     [Fact]
     public void Leaves_the_context_as_it_was() {
         using var world = new World(true, 2f, 640, 360);
