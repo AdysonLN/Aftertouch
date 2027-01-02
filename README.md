@@ -198,15 +198,7 @@ The renderer's tests run on WARP, Windows' software Direct3D. After changing a `
 
 ## Contributing
 
-`main` only changes through pull requests. Fork the repository, make your change on a branch of your fork, and open a pull request from there.
-
-- Turn on the pre-commit hook, or run `dotnet test` before opening it. A fix comes with a test that fails without it.
-- For anything about speed, include `bench\Run.ps1` before and after, with your processor and graphics card.
-- Keep game pointers, Dalamud services and player data out of the library and its tests.
-
-- A pull request can only be merged once its tests pass and it has everything that's on `main`. If `main` has moved on, press *Update branch*.
-
-The rules GitHub enforces for this are in [.github/rulesets](.github/rulesets).
+Changes come in through pull requests from a fork. [CONTRIBUTING.md](CONTRIBUTING.md) says how, and [AGENTS.md](AGENTS.md) has the rules for the code, for people and their coding agents alike.
 
 ## License
 
